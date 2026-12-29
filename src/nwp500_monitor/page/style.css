@@ -45,7 +45,7 @@ svg.defs{position:absolute;width:0;height:0}
 }
 #heroviz .key{margin-top:10px}
 #sofar{margin-top:28px}#sofar h2,#tusec h2{font-size:20px}#heroviz .sub{margin-top:0}
-#tbox{display:flex;flex-direction:column}#tbox p{order:1}#tbox .key{margin-block:8px 0}
+#tbox{display:flex;flex-direction:column}#tbox>p{order:1}#tbox .key{margin-block:8px 0}
 /* Today's four figures, two across with the name above each; four across where the tank and facts share the width. */
 #tk{display:grid;grid-template-columns:1fr 1fr;gap:12px 16px;margin-top:10px}#tk div{display:block}#tk dt{font-size:14px}#tk dd small{display:block;margin:0}
 @media (min-width:600px) and (max-width:899.9px){#tk{grid-template-columns:repeat(4,minmax(0,1fr))}}
@@ -134,12 +134,23 @@ textarea{display:block;width:100%;max-width:72ch;margin-top:8px;padding:10px;fon
 input:disabled{opacity:.4}
 #runs{max-width:560px}
 .run{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:end;padding-block:10px;border-bottom:1px solid var(--line)}.run label input{width:130px}
-.dys{display:flex;width:100%}.dys button{flex:1;min-height:44px;border:1px solid var(--edge);background:none;margin-left:-1px}
+.dys{display:flex;width:100%}#wkd{max-width:400px;margin-top:10px;padding-left:1px}.dys button{flex:1;min-height:44px;border:1px solid var(--edge);background:none;margin-left:-1px}
 .run>button{min-height:44px;border:0;background:none;text-decoration:underline;text-underline-offset:4px;padding:0}
 
 /* ---- one day, and the uses under Now ---- */
 #tusec{margin-top:0;padding-top:26px;border-top:1px solid var(--line)}
 .one p{color:var(--mut);font-size:14px;margin-block:4px}
+
+/* ---- zoom on Now's chart ---- */
+/* The row keeps its height zoomed or not, so the chart does not move. */
+#zbar{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px;margin-bottom:6px;color:var(--mut);font-size:14px;line-height:1.3}
+#zr{flex:none;padding:0 10px;color:var(--ink);font-size:14px}
+.zfine,.zcoarse,.zboth{display:none}
+@media (any-pointer:fine){.zfine{display:inline}}
+@media (any-pointer:coarse){.zcoarse{display:inline}}
+@media (any-pointer:fine) and (any-pointer:coarse){.zfine,.zcoarse{display:none}.zboth{display:inline}}
+#tchart{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#tchart *{pointer-events:none}
 
 /* ---- charts and tables ---- */
 main{padding-block:30px 0}
@@ -158,16 +169,33 @@ h2,h3,article{scroll-margin-top:var(--barh,70px)}
 .key i.line{background:var(--mut)}.key i.line.ink{height:2px;background:var(--ink)}.key i.line.hot{background:var(--hot)}.key i.line.cold{background:var(--cold)}
 .key i.line.dash{height:0;border-top:2px dashed var(--mut);background:none}.key i.line.dot{height:0;border-top:2px dotted var(--hot);background:none}
 .ramp{display:inline-block;width:140px!important;height:12px!important;margin-inline:7px!important;background:linear-gradient(90deg in oklab,var(--h0),var(--hm),var(--h1))}
-.key i.ramp{width:110px!important}
+.key i.ramp{width:110px!important}.key i.part{opacity:.45}
 #airt{margin-top:14px}
-#pw{margin-top:12px}
+/* ---- heat pump performance ---- */
+#hpc{display:grid;grid-template-columns:minmax(0,1fr);gap:0 40px}
+@media (min-width:1000px){#hpc{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.hpl{display:flex;flex-wrap:wrap;gap:0 12px;margin-top:10px;font-size:14px}
+.hpl b{min-width:12em;font-weight:600;font-variant-numeric:tabular-nums}
+/* The thumb is 24px wide, so stop k of 5 is 12px + k fifths of the rest, and the marks sit under those. */
+.hpr{padding-inline:16px}
+.hpr input{-webkit-appearance:none;appearance:none;display:block;width:100%;height:44px;margin:0;padding:0;border:0;background:none;cursor:pointer;touch-action:pan-y}
+.hpr input::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:var(--edge)}
+.hpr input::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:24px;margin-top:-10px;border:0;border-radius:50%;background:var(--ink)}
+.hpr input::-moz-range-track{height:4px;border-radius:2px;background:var(--edge)}
+.hpr input::-moz-range-thumb{width:24px;height:24px;border:0;border-radius:50%;background:var(--ink)}
+.hpr p{position:relative;height:18px;margin:-8px 0 10px;font-size:13px;line-height:18px;color:var(--mut)}
+.hpr span{position:absolute;left:12px;transform:translateX(-50%);white-space:nowrap}
+.hpr span:nth-child(2){left:calc(12px + (100% - 24px)*.2)}.hpr span:nth-child(3){left:calc(12px + (100% - 24px)*.4)}.hpr span:nth-child(4){left:calc(12px + (100% - 24px)*.6)}.hpr span:nth-child(5){left:calc(12px + (100% - 24px)*.8)}.hpr span:nth-child(6){left:calc(100% - 12px)}
+/* Two lines are kept, so moving a slider does not move what is below. */
+.hpt{min-height:3em}
+#typk,#pw{margin-top:12px}
 .unit{display:grid;gap:4px;justify-items:start;font-size:14px;margin-top:10px}.unit .seg{font-size:16px}.unit button{min-width:56px}
 .how{margin-top:6px;font-size:14px;color:var(--mut)}.how summary{min-height:44px;display:list-item;padding-block:11px;cursor:pointer;width:max-content;max-width:100%}
 .how p{max-width:72ch;margin-bottom:8px}
 .scroll{overflow-x:auto;margin-top:10px}
 table{border-collapse:collapse;width:100%;font-stretch:87.5%;font-variant-numeric:tabular-nums}
 th,td{text-align:right;padding:8px 10px;border-bottom:1px solid var(--line);font-size:14px;white-space:nowrap}
-th{color:var(--mut);font-weight:400}th.wrap{white-space:normal;min-width:9em}th:first-child,td:first-child{text-align:left;padding-left:0}th.l,td.l{text-align:left}
+th{color:var(--mut);font-weight:400}th.wrap{white-space:normal;min-width:9em}td.wrap{white-space:normal;min-width:9em}th:first-child,td:first-child{text-align:left;padding-left:0}th.l,td.l{text-align:left}
 td button{border:0;background:none;padding:0;min-height:44px;margin-block:-8px;text-decoration:underline;text-underline-offset:3px}
 .dot{display:inline-block;width:12px;height:12px;margin-right:8px;vertical-align:-1px}
 #days{display:grid;grid-template-columns:minmax(0,1fr);gap:44px;margin-top:16px}#days p{color:var(--mut);font-size:14px;margin-block:4px}

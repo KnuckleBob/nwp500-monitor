@@ -1,5 +1,5 @@
 // The page's calculations. Run with:  node --test tests/page/
-// 1. Long ranges: reading a stretch at a time gives the same uses, stops and totals as reading everything at once.
+// 1. Long ranges: reading a stretch at a time gives the same uses, stops, heat pump steps and totals as reading everything at once.
 // 2. With WH_OLD_PAGE=/path/to/previous/index.html, the calculations give the same results as that page's.
 // Uses made-up readings, or real day files with WH_DAYS=/path/to/days.
 'use strict';
@@ -27,7 +27,7 @@ const files=process.env.WH_DAYS?real(process.env.WH_DAYS):made(),days=Object.key
 const EXPOSE=';globalThis.API={S,DAY,joinDays,findUses,findStops,calc,learn,setSched,setD:d=>{D=d},getQ:()=>Q,getSC:()=>SC';
 const context=()=>vm.createContext({console,TextDecoder,File,setTimeout,document:{getElementById:()=>({})}});
 function current(){const c=context(),src=['calc.js','long.js'].map(f=>fs.readFileSync(path.join(PAGE,f),'utf8')).join('\n');
-  vm.runInContext(src+EXPOSE+',parse,longScan}',c);const A=c.API;A.load=async x=>A.parse(files[x],x);return A}
+  vm.runInContext(src+EXPOSE+',parse,longScan,heatSteps}',c);const A=c.API;A.load=async x=>A.parse(files[x],x);return A}
 function previous(){const c=context(),html=fs.readFileSync(process.env.WH_OLD_PAGE,'utf8'),js=html.slice(html.indexOf('<script>')+8,html.indexOf('</script>'));
   const got=js.slice(js.indexOf('const joinDays='),js.indexOf('const listDays='));
   vm.runInContext('const got=new Map();'+js.slice(js.indexOf('{')+1,js.indexOf('function week()'))+got+EXPOSE+',read}',c);
@@ -50,7 +50,9 @@ async function everything(A,from,to){const list=days.filter(x=>x>=from&&x<=to),p
   return{data,SC:!!SC,uses:A.findUses(data),stops:A.findStops(),learned:A.learn(),
     days:Q.list.map(({k,H,low,hp,el,min,mt})=>({k,H,low,hp,el,min,mt})),
     totals:Object.fromEntries(['H','low','hp','el','min','mt','hh','ha','hb','mh','mk','me','a0','a1','n'].map(k=>[k,Q[k]])),
-    typical:Object.fromEntries(['u','l','g','a','c','v'].map(k=>[k,Q[k]]))}}
+    typical:Object.fromEntries(['u','l','g','a','c','v'].map(k=>[k,Q[k]])),
+    // Figures newer than the previous page, compared only between this page's two ways of reading.
+    extra:{days:Q.list.map(({ph,pe})=>({ph,pe})),...Object.fromEntries(['ph','pe','wh','wa','wb'].map(k=>[k,Q[k]]))}}}
 
 test('same results as the previous page',{skip:!process.env.WH_OLD_PAGE&&'set WH_OLD_PAGE'},async()=>{
   const now=current(),was=previous();let uses=0,stops=0,checked=0;
@@ -64,7 +66,7 @@ test('same results as the previous page',{skip:!process.env.WH_OLD_PAGE&&'set WH
   console.log(`# ${checked} combinations of settings and dates; ${uses} uses and ${stops} stops compared`)});
 
 test('long ranges: a stretch at a time equals all at once',async()=>{
-  const A=current(),kinds={};let most=0;
+  const A=current(),kinds={};let most=0,steps=0;
   for(const[name,set]of Object.entries(SETTINGS))for(const[label,[from,to]]of Object.entries(ranges())){
     Object.assign(A.S,DEFAULTS,set);const whole=await everything(A,from,to),list=days.filter(x=>x>=from&&x<=to);
     for(const size of name==='as installed'?[1,3,14]:[3]){
@@ -72,12 +74,15 @@ test('long ranges: a stretch at a time equals all at once',async()=>{
       const run=()=>A.longScan({days:list,from,to,size,cache,load:async x=>{held++;return A.load(x)}});
       const r=await run(),where=`${name}, ${label}, ${size} at a time`;
       same(plain(whole.uses),plain(r.uses),`${where} uses`);same(plain(whole.stops),plain(r.stops),`${where} stops`);
-      same(plain(whole.days),plain([...r.days.values()]),`${where} days`);
+      same(plain(whole.days.map((d,i)=>({...d,...whole.extra.days[i]}))),plain([...r.days.values()]),`${where} days`);
       for(const k of['H','low','hp','el','min','mt','hh','ha','hb','mh','mk','me'])same(plain(whole.totals[k]),plain(r[k]),`${where} ${k}`);
+      for(const k of['ph','pe','wh','wa','wb'])same(plain(whole.extra[k]),plain(r[k]),`${where} ${k}`);
+      const heat=A.heatSteps(whole.data,whole.uses);same(plain(heat),plain(r.heat),`${where} heat`);steps+=heat.length;
       const before=held;await run();assert.strictEqual(held,before,`${where}: a repeat reads nothing again`);
       most=Math.max(most,list.length)}
     for(const u of whole.uses)kinds[u.kind]=(kinds[u.kind]||0)+1}
-  console.log(`# up to ${most} days; uses by kind ${JSON.stringify(kinds)}`);
+  console.log(`# up to ${most} days; uses by kind ${JSON.stringify(kinds)}; ${steps} heat pump steps compared`);
+  assert.ok(steps,'the readings have heat pump steps');
   assert.ok(kinds.timer&&kinds.pump&&kinds.use,'the readings exercise repeats, pump starts and likely uses')});
 
 test('the temperature unit changes no detection or total',async()=>{
@@ -85,7 +90,7 @@ test('the temperature unit changes no detection or total',async()=>{
   for(const set of[SETTINGS['as installed'],SETTINGS['other thresholds']])for(const[from,to]of[ranges().all,ranges()['one day']]){
     const list=days.filter(x=>x>=from&&x<=to),run=async unit=>{Object.assign(A.S,DEFAULTS,set,{unit});
       const all=await everything(A,from,to);A.S.from=from;A.S.to=to;const long=await A.longScan({days:list,from,to,size:3,load:A.load});
-      return plain({uses:all.uses,stops:all.stops,learned:all.learned,days:all.days,totals:all.totals,typical:all.typical,long:{...long,days:[...long.days.values()],cov:[...long.cov]}})};
+      return plain({heat:A.heatSteps(all.data,all.uses),uses:all.uses,stops:all.stops,learned:all.learned,days:all.days,totals:all.totals,typical:all.typical,extra:all.extra,long:{...long,days:[...long.days.values()],cov:[...long.cov]}})};
     assert.deepStrictEqual(await run('C'),await run('F'));compared++}
   assert.ok(compared>0)});
 

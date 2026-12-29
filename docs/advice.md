@@ -12,7 +12,7 @@ The schedule is the one the heater reports. If it reports none, the page works o
 
 - **Why the heating element ran.** A run that starts just after a change of mode is put down to that change, either a scheduled one or one made by hand. Otherwise, a run within an hour of hot water use is put down to the use.
 - **How fast the heat pump warms the tank.** It takes the middle figure from stretches of at least 30 minutes with the heat pump alone, no detected hot water use in them or in the 30 minutes before, and at least 5°F of warming.
-- **Usual hot water times.** A time of day is usual when hot water use starts in that hour on at least 4 in 10 dates. Weekdays and weekends are separate when there are enough of each.
+- **Usual hot water times.** A time of day is usual when hot water use starts in that hour on at least 4 in 10 dates. Weekdays and weekends are separate when there are enough of each; you choose which days are the weekend under **Settings** (Saturday and Sunday to begin with).
 - **Scheduled changes.** When the heating element often runs at a change to Energy Saver or High Demand, the page works out how long the heat pump alone would need. It may suggest staying in Heat Pump longer, or starting it earlier. It may also say that no schedule change would clearly help. If the heat pump at its slower pace would miss the time, the trade-off says so.
 - **Low water.** When the top of the tank often goes below your low water line at a usual time, it says so.
 - **Set temperature.** Below 120°F it warns about Legionella bacteria. It never suggests a lower temperature than that, or Vacation or Off.

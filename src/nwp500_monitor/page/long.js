@@ -17,21 +17,23 @@ function scanStretch(data,A,B){
   D=data;S.from=A;S.to=B;S.tim=false; // daily repeats are judged later, over all dates
   const a=Date.parse(A+'T00:00Z'),b=Date.parse(B+'T00:00Z')+DAY,inside=t=>t>=a&&t<b;
   const cov=new Set();for(const t of data.t)if(inside(t))cov.add(Math.floor(t/3e5));
-  const uses=findUses(data).filter(o=>inside(o.t0)),stops=findStops().filter(o=>inside(o.t));
+  const all=findUses(data),uses=all.filter(o=>inside(o.t0)),heat=heatSteps(data,all).filter(o=>inside(o.t)),stops=findStops().filter(o=>inside(o.t));
   calc();
-  const {H,low,hp,el,min,mt,hh,ha,hb,mh,mk,me}=Q;
-  const r={uses,stops,cov:[...cov],H,low,hp,el,min,mt,hh,ha,hb,mh,mk,me,
-    days:Q.list.map(({k,H,low,hp,el,min,mt})=>({k,H,low,hp,el,min,mt}))};
+  const {H,low,hp,el,ph,pe,wh,wa,wb,min,mt,hh,ha,hb,mh,mk,me}=Q;
+  const r={uses,stops,heat,cov:[...cov],H,low,hp,el,ph,pe,wh,wa,wb,min,mt,hh,ha,hb,mh,mk,me,
+    days:Q.list.map(({k,H,low,hp,el,ph,pe,min,mt})=>({k,H,low,hp,el,ph,pe,min,mt}))};
   [D,Q,S.from,S.to,S.tim]=keep;return r}
 
 // Puts the stretches together and judges daily repeats across all of them.
 function joinStretches(parts){
   const sum=(a,b)=>a.map((v,i)=>v+b[i]);
-  const o={uses:[],stops:[],cov:new Set(),H:0,low:0,hp:0,el:0,min:1e9,mt:0,days:new Map(),hh:Array(144).fill(0),ha:Array(144).fill(0),hb:Array(144).fill(0),mh:Array(8).fill(0),mk:Array(8).fill(0),me:Array(8).fill(0)};
+  const o={uses:[],stops:[],heat:[],cov:new Set(),H:0,low:0,hp:0,el:0,ph:0,pe:0,min:1e9,mt:0,days:new Map(),hh:Array(144).fill(0),ha:Array(144).fill(0),hb:Array(144).fill(0),mh:Array(8).fill(0),mk:Array(8).fill(0),me:Array(8).fill(0)};
+  for(const k of['wh','wa','wb'])o[k]=Array.from({length:7},()=>Array(144).fill(0));
   for(const p of parts){
     for(const x of p.uses)o.uses.push({...x});
-    o.stops.push(...p.stops);for(const c of p.cov)o.cov.add(c);
-    for(const k of['H','low','hp','el'])o[k]+=p[k];
+    o.stops.push(...p.stops);o.heat.push(...p.heat);for(const c of p.cov)o.cov.add(c);
+    for(const k of['H','low','hp','el','ph','pe'])o[k]+=p[k];
+    for(const k of['wh','wa','wb'])o[k]=o[k].map((a,w)=>sum(a,p[k][w]));
     if(p.min<o.min){o.min=p.min;o.mt=p.mt}
     for(const k of['hh','ha','hb','mh','mk','me'])o[k]=sum(o[k],p[k]);
     for(const d of p.days)o.days.set(d.k,d)}

@@ -45,14 +45,15 @@
         <dl id="tk" class="facts"></dl>
       </section>
     </div>
-    <div class="one" id="tbox" hidden><p></p><svg id="tchart" tabindex="0" role="img" aria-label="Tank temperatures today"></svg><div class="key" id="tkey"></div></div>
+    <div class="one" id="tbox" hidden><div id="zbar"><span id="zhint"><span class="zfine">Drag across the chart to zoom in.</span><span class="zcoarse">Pinch with two fingers to zoom in.</span><span class="zboth">Drag across the chart, or pinch with two fingers, to zoom in.</span></span><span id="zs" role="status"></span><button class="btn" id="zr" hidden>Show all 24 hours</button></div><p></p><svg id="tchart" tabindex="0" role="img" aria-label="Tank temperatures today"></svg><div class="key" id="tkey"></div></div>
   </div>
 </header>
 
 <section id="tusec" class="w" aria-labelledby="h-tu" hidden>
   <h2 id="h-tu">Hot water uses today</h2>
   <p class="sub" id="tuo"></p>
-  <div class="scroll" id="tuw" tabindex="0" role="region" aria-labelledby="h-tu"><table><thead><tr><th>Date</th><th>Started</th><th>Stopped</th><th>Minutes</th><th>Size</th><th>Tank drop <span class="u">°F</span></th><th class="wrap">Domestic hot water (DHW) % drop</th><th>Certainty</th></tr></thead><tbody id="tub"></tbody></table></div>
+  <div class="scroll" id="tuw" tabindex="0" role="region" aria-labelledby="h-tu"><table><thead><tr><th>Date</th><th>Started</th><th>Stopped</th><th>Minutes</th><th>Size</th><th>Tank drop <span class="u">°F</span></th><th class="wrap">Domestic hot water (DHW) % drop</th><th class="wrap">Recovery time (approx.)</th><th>Certainty</th></tr></thead><tbody id="tub"></tbody></table></div>
+  <p class="sub" id="tur" hidden></p>
 </section>
 </div>
 
@@ -96,9 +97,18 @@
         <svg id="heat" role="img" aria-label="Heatmap of top-of-tank temperature by date and time"></svg>
       </section>
 
+      <section aria-labelledby="h-eld">
+        <h2 id="h-eld">Electricity by day</h2>
+        <p class="sub" id="eldn"></p>
+        <p class="key" id="eldk"></p>
+        <svg id="eld" tabindex="0" role="img" aria-label="Electricity used on each date"></svg>
+        <details class="how"><summary>How this is worked out</summary><p>The heater reports one power figure. When the heat pump and the heating element both run, the heat pump’s usual draw that day is taken as its share and the rest counts as the heating element. Time not logged is not counted.</p></details>
+      </section>
+
       <section aria-labelledby="h-typ">
         <h2 id="h-typ">Typical day</h2>
-        <p class="sub">The middle reading across the selected dates, minute by minute.</p>
+        <div class="seg" id="typk" role="group" aria-label="Which days of the week" hidden><button data-t="all">All days</button><button data-t="wd">Weekdays</button><button data-t="we">Weekend</button></div>
+        <p class="sub" id="tn"></p>
         <div class="key" id="k1"></div>
         <svg id="typ" tabindex="0" role="img" aria-label="Median tank temperature by time of day"></svg>
         <h3 id="h-el">Electricity by time of day</h3>
@@ -121,6 +131,29 @@
         <h2 id="h-uses">Hot water uses</h2>
         <p class="sub" id="uo"></p>
         <div class="scroll" tabindex="0" role="region" aria-labelledby="h-uses"><table><thead><tr><th>Date</th><th>Started</th><th>Stopped</th><th>Minutes</th><th>Size</th><th>Tank drop <span class="u">°F</span></th><th class="wrap">Domestic hot water (DHW) % drop</th><th>Certainty</th></tr></thead><tbody id="ub"></tbody></table></div>
+      </section>
+
+      <section aria-labelledby="h-hp">
+        <h2 id="h-hp">Heat pump performance</h2>
+        <p class="sub">Each dot is 10 minutes with the heat pump running alone. The first 10 minutes of a run and the time around hot water use are left out.</p>
+        <p class="sub" id="hpe" hidden></p>
+        <div id="hpc">
+          <div class="hp">
+            <h3>How fast the bottom of the tank warms</h3>
+            <p class="hpl"><label for="hpr0">Bottom-of-tank temperature</label><b id="hpv0"></b></p>
+            <div class="hpr"><input type="range" id="hpr0" min="0" max="5" step="1" value="0" autocomplete="off"><p aria-hidden="true"><span>All</span><span>Coldest</span><span>2</span><span>3</span><span>4</span><span>Hottest</span></p></div>
+            <svg id="hps0" tabindex="0" role="img" aria-label="How fast the bottom of the tank warms"></svg>
+            <p class="sub hpt" id="hpt0"></p>
+          </div>
+          <div class="hp">
+            <h3>Power draw</h3>
+            <p class="hpl"><label for="hpr1">Bottom-of-tank temperature</label><b id="hpv1"></b></p>
+            <div class="hpr"><input type="range" id="hpr1" min="0" max="5" step="1" value="0" autocomplete="off"><p aria-hidden="true"><span>All</span><span>Coldest</span><span>2</span><span>3</span><span>4</span><span>Hottest</span></p></div>
+            <svg id="hps1" tabindex="0" role="img" aria-label="Power draw"></svg>
+            <p class="sub hpt" id="hpt1"></p>
+          </div>
+        </div>
+        <details class="how"><summary>How to read these charts</summary><p>Blue dots are in the range the slider is on, and the line is their trend. Faint dots are the other ranges, for comparison. A range is one fifth of the bottom-of-tank temperatures at the start of these 10 minutes, since how full of heat the tank already is matters.</p><p>A pattern is not proof of a cause. The ambient air sensor sits by the heater, and the heat pump itself cools the air around it.</p></details>
       </section>
 
       <section aria-labelledby="h-why">
@@ -201,6 +234,7 @@
   <p class="sub" id="hnote"></p>
 </section>
 <div class="groups">
+<div>
 <section aria-labelledby="h-charts">
   <h3 id="h-charts">Charts</h3>
   <div class="unit"><span id="unl">Temperature unit</span><div class="seg" id="unit" role="group" aria-labelledby="unl"><button data-u="F">°F</button><button data-u="C">°C</button></div></div>
@@ -209,6 +243,13 @@
   <label class="chk"><input type="checkbox" id="aon">Show ambient air temperature</label><p class="sub" id="an"></p>
   <label class="chk"><input type="checkbox" id="pon">Shade recirculation pump hours</label><p class="sub" id="ponn"></p>
 </section>
+<section aria-labelledby="h-wkd">
+  <h3 id="h-wkd">Weekdays and weekend</h3>
+  <p class="sub">Pick the days that count as your weekend, or days off. The others are weekdays. Used by Typical day in History and by usual hot water times in Advice.</p>
+  <div class="dys" id="wkd" role="group" aria-label="Weekend days"></div>
+  <p class="sub" id="wkn" role="status"></p>
+</section>
+</div>
 <section aria-labelledby="h-runs">
   <h3 id="h-runs">Recirculation pump (optional)</h3>
   <p class="sub">Only needed if you have a separate, external hot water recirculation pump. The heater cannot see that pump, so add the times it runs here. The charts then shade those hours, and the usual drop in tank temperature when the pump starts is not counted as hot water use (set its size under Hot water use detection). If you have no external pump, leave this empty.</p>
@@ -228,7 +269,7 @@
     <label><span>Smallest drop to count (<span class="u">°F</span>)</span><input type="number" id="uMin" min="1" max="30" step="0.5" aria-describedby="uMinh"></label><p class="sub" id="uMinh">Average tank temperature, corrected for heating. Raise it to ignore small drops.</p>
     <label><span>Speed that starts a use (<span class="u">°F</span> in 5 min)</span><input type="number" id="uFast" min="0.4" max="6" step="0.1" aria-describedby="uFasth"></label><p class="sub" id="uFasth">Raise it to ignore slow cooling. Lower it to catch gentle use.</p>
     <label>Join drops closer than (minutes)<input type="number" id="uGap" min="5" max="60" step="5" aria-describedby="uGaph"></label><p class="sub" id="uGaph">Lower it to split back-to-back showers.</p>
-    <label>Likely if “in use” is steady for (minutes)<input type="number" id="uSteady" min="1" max="30" step="0.5" aria-describedby="uSteadyh"></label><p class="sub" id="uSteadyh">A recirculation pump makes this signal flicker while it runs, so short steady spells prove little.</p>
+    <label>Likely if the Hot Water Use signal is steady for (minutes)<input type="number" id="uSteady" min="1" max="30" step="0.5" aria-describedby="uSteadyh"></label><p class="sub" id="uSteadyh">A recirculation pump makes this signal flicker while it runs, so short steady spells prove little.</p>
     <label><span>Likely if the bottom falls more than the top by (<span class="u">°F</span>)</span><input type="number" id="uBot" min="2" max="40" step="1" aria-describedby="uBoth"></label><p class="sub" id="uBoth">Cold water enters at the bottom. A recirculation pump cools top and bottom together.</p>
     <label><span>Drop to expect when the recirculation pump starts (<span class="u">°F</span>)</span><input type="number" id="uPump" min="0" max="40" step="1" aria-describedby="uPumph"></label><p class="sub" id="uPumph">Taken off any drop at the start of a pump run above. What is left counts as use if it is big enough. 0 turns this off.</p>
   </div>

@@ -40,13 +40,18 @@ Navien online service
 
 The page has four tabs. The pictures here use made-up readings.
 
-**Now** shows the tank and how fast it is warming or cooling (it compares the last 3 minutes with the 3 minutes ending 10 minutes earlier), with today's figures under it. Beside them are today's charts on one time axis: temperatures, domestic hot water (DHW) %, electricity and ambient air temperature. Today's hot water uses are listed below. It is the picture at the top of this page.
+**Now** shows the tank and how fast it is warming or cooling (it compares the last 3 minutes with the 3 minutes ending 10 minutes earlier), with today's figures under it. Beside them are today's charts on one time axis: temperatures, domestic hot water (DHW) %, electricity and ambient air temperature. Today's hot water uses are listed below, each with its approximate recovery time: how long after the use stopped until the average tank temperature was back within 1°F (0.6°C) of where it was before. To look closer at today's charts, drag across them with a mouse or pen, or pinch with two fingers, and press **Show all 24 hours** to go back. With the chart focused, **+** and **-** zoom, the arrow keys move along it and **0** shows the whole day. The **Hot Water Use** row in the charts is the heater's own signal; the listed uses are estimates. It is the picture at the top of this page.
 
-**History** shows the dates you choose, as an overview or day by day.
+**History** shows the dates you choose, as an overview or day by day. The overview has each date's electricity split between the heat pump and the heating element, and a typical day that can be shown for all days, weekdays or the weekend. Two charts plot how fast the bottom of the tank warms, and the heat pump's power draw, against ambient air temperature, each with a slider for how hot the tank already is.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/history-dark.png">
   <img src="docs/images/history-light.png" alt="The History tab: a grid of top-of-tank temperatures for seven days, and the typical day under it">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/heat-pump-dark.png">
+  <img src="docs/images/heat-pump-light.png" alt="Heat pump performance in the History tab: warming per 10 minutes and power draw, each plotted against ambient air temperature with a slider for the bottom-of-tank temperature">
 </picture>
 
 **Advice** shows your usual hot water times and why the heating element ran and, once 14 days are logged, suggests schedule changes and writes a prompt you can paste into an AI assistant. See [How the advice works](docs/advice.md).
@@ -56,7 +61,7 @@ The page has four tabs. The pictures here use made-up readings.
   <img src="docs/images/advice-light.png" alt="The Advice tab: numbered suggestions with their evidence and trade-offs, the usual hot water times, and why the heating element ran">
 </picture>
 
-**Settings** shows your heater's model and controller serial number, and holds the temperature unit (°F or °C), chart, hot water use and optional recirculation pump settings. A recirculation pump is a separate, external one, not the heat pump.
+**Settings** shows your heater's model and controller serial number, and holds the temperature unit (°F or °C), chart, weekend days, hot water use and optional recirculation pump settings. A recirculation pump is a separate, external one, not the heat pump.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/settings-dark.png">

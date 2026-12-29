@@ -2,12 +2,12 @@
 // No drawing and no network here, so the same code runs in Node for the tests (tests/page/).
 // Globals: S (settings), D (loaded readings), SC (schedule in use), SRV (schedule from the heater).
 'use strict';
-const DAY=864e5,MD='Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' '),WD='Sun Mon Tue Wed Thu Fri Sat'.split(' ');
+const DAY=864e5,MD='Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' '),WD='Sun Mon Tue Wed Thu Fri Sat'.split(' '),WEEK='Sunday Monday Tuesday Wednesday Thursday Friday Saturday'.split(' ');
 // Times are kept as wall-clock ms (as if UTC) so daylight saving never shifts a chart.
 const iso=t=>new Date(t).toISOString().slice(0,10),nice=t=>{const d=new Date(t);return `${WD[d.getUTCDay()]} ${MD[d.getUTCMonth()]} ${d.getUTCDate()}`};
 const clock=h=>{const m=Math.round(h*60)%1440,a=m/60|0;return `${a%12||12}:${String(m%60).padStart(2,'0')} ${a<12?'am':'pm'}`},hr=h=>`${h%12||12}${h%24<12?'a':'p'}`;
 const f1=x=>x.toFixed(1),esc=s=>String(s).replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
-const S={unit:'F',pw:'kw',air:true,n:7,tim:true,use:true,dhw:true,from:'',to:'',view:'agg',thr:105,pon:true,only:false,runs:[],goal:'balanced',notes:''};
+const S={unit:'F',pw:'kw',air:true,n:7,tim:true,use:true,dhw:true,from:'',to:'',view:'agg',thr:105,pon:true,only:false,runs:[],goal:'balanced',notes:'',weekend:[0,6],typ:'all'};
 const DET={uMin:4,uFast:1,uGap:15,uSteady:5,uBot:8,uPump:12};Object.assign(S,DET);
 let D=null,Q=null; // D: all rows, Q: the selected range
 /* ---------- units ---------- */
@@ -26,7 +26,16 @@ function restore(saved){Object.assign(S,saved);
   if(S.unit!=='C')S.unit='F';
   if(S.goal!=='water'&&S.goal!=='element')S.goal='balanced';
   S.notes=typeof S.notes==='string'?S.notes.slice(0,1000):'';
+  const w=S.weekend;S.weekend=Array.isArray(w)&&w.every(x=>Number.isInteger(x)&&x>=0&&x<7)&&new Set(w).size===w.length?[...w].sort():[0,6];
+  if(S.typ!=='wd'&&S.typ!=='we')S.typ='all';
   delete S.sched;delete S.more} // a pasted schedule and the More charts choice, which the page no longer has
+
+/* ---------- weekdays and weekend ---------- */
+// Which days of the week count as the weekend, or days off, is a setting. 0 is Sunday.
+const dayOf=k=>new Date(k).getUTCDay(),isWeekend=w=>S.weekend.includes(w),weekdays=()=>[0,1,2,3,4,5,6].filter(w=>!isWeekend(w));
+// A set of days in few words, with the week starting on Monday: "Mon–Fri", "Sat, Sun".
+const dayRange=d=>{if(d.length>6)return'every day';if(!d.length)return'none';const has=k=>d.includes(k%7),o=[];
+  for(let k=1;k<8;k++)if(has(k)&&!has(k+6)){let n=1;while(has(k+n))n++;const name=j=>WD[(k+j)%7];if(n>2)o.push(`${name(0)}–${name(n-1)}`);else for(let j=0;j<n;j++)o.push(name(j))}return o.join(', ')};
 
 /* ---------- reading the log ---------- */
 const split=l=>{if(!l.includes('"'))return l.split(',');const o=[];let c='',q=false;for(let i=0;i<l.length;i++){const x=l[i];if(x==='"'){if(q&&l[i+1]==='"'){c+=x;i++}else q=!q}else if(x===','&&!q){o.push(c);c=''}else c+=x}o.push(c);return o};
@@ -56,19 +65,32 @@ const pack=(r,name,bad)=>({name,bad,t:Float64Array.from(r,x=>x[0]),u:Float32Arra
 
 /* ---------- numbers ---------- */
 const med=a=>{if(!a.length)return null;a.sort((x,y)=>x-y);const m=a.length>>1;return a.length%2?a[m]:(a[m-1]+a[m])/2};
+// The time a reading stands for, in hours: up to the next one, when that is under 5 minutes away.
+const heldFor=(t,i)=>{const g=i+1<t.length?(t[i+1]-t[i])/36e5:0;return g<300/3600?g:0};
+// The heater reports one power figure. While the heating element runs with the heat pump, the heat pump is taken to
+// draw what it usually does on that date: the middle of its readings alone, or HPW watts when there are too few.
+const HPW=400;
+function heatPumpWatts({t,w,f},i,end){const o=[];for(;i<t.length&&t[i]<end;i++)if((f[i]&3)===1&&w[i]>=100&&w[i]<=2000)o.push(w[i]);return o.length<10?HPW:med(o)}
+// The time-of-day slots of the days of the week in view under Typical day.
+function typSlots(q){const add=a=>q.typ.days.reduce((s,w)=>s.map((v,i)=>v+a[w][i]),Array(144).fill(0));Object.assign(q.typ,{hh:add(q.wh),ha:add(q.wa),hb:add(q.wb)})}
 function calc(){
-  const a=Date.parse(S.from+'T00:00Z'),b=Date.parse(S.to+'T00:00Z')+DAY,{t,u,l,w,f}=D,days=new Map(),
-  q={days,H:0,low:0,hp:0,el:0,min:1e9,mt:0,U:Array.from({length:1440},()=>[]),L:Array.from({length:1440},()=>[]),G:Array.from({length:1440},()=>[]),A:Array.from({length:1440},()=>[]),a0:1e9,a1:-1e9,hh:Array(144).fill(0),ha:Array(144).fill(0),hb:Array(144).fill(0),n:0,V:Array.from({length:1440},()=>Array(8).fill(0)),mh:Array(8).fill(0),mk:Array(8).fill(0),me:Array(8).fill(0)};
+  const week=()=>Array.from({length:7},()=>Array(144).fill(0)),a=Date.parse(S.from+'T00:00Z'),b=Date.parse(S.to+'T00:00Z')+DAY,{t,u,l,w,f}=D,days=new Map(),
+  q={days,H:0,low:0,hp:0,el:0,ph:0,pe:0,wh:week(),wa:week(),wb:week(),min:1e9,mt:0,U:Array.from({length:1440},()=>[]),L:Array.from({length:1440},()=>[]),G:Array.from({length:1440},()=>[]),A:Array.from({length:1440},()=>[]),a0:1e9,a1:-1e9,hh:Array(144).fill(0),ha:Array(144).fill(0),hb:Array(144).fill(0),n:0,V:Array.from({length:1440},()=>Array(8).fill(0)),mh:Array(8).fill(0),mk:Array(8).fill(0),me:Array(8).fill(0)};
   for(let i=0;i<t.length;i++){if(t[i]<a||t[i]>=b)continue;q.n++;
-    const k=Math.floor(t[i]/DAY)*DAY,h=(t[i]-k)/36e5,gap=i+1<t.length?(t[i+1]-t[i])/36e5:0,dt=gap<300/3600?gap:0,e=w[i]*dt/1000,el=f[i]&2;
-    let d=days.get(k);if(!d)days.set(k,d={k,H:0,low:0,hp:0,el:0,min:1e9,i0:i,i1:i});d.i1=i;
+    const k=Math.floor(t[i]/DAY)*DAY,h=(t[i]-k)/36e5,dt=heldFor(t,i),e=w[i]*dt/1000,el=f[i]&2;
+    let d=days.get(k);if(!d)days.set(k,d={k,H:0,low:0,hp:0,el:0,ph:0,pe:0,min:1e9,i0:i,i1:i,P:heatPumpWatts(D,i,k+DAY)});d.i1=i;
+    // ph and pe share the same energy out between the two sources. el is all of it while the element ran.
+    const ph=!el?e:f[i]&1?Math.min(w[i],d.P)*dt/1000:0,pe=e-ph,wd=dayOf(k);
     const g=h*6|0; // 10-minute slot
-    const mo=D.m[i];q.mh[mo]+=dt;q.mk[mo]+=e;if(el)q.me[mo]+=e;q.hh[g]+=dt;(el?q.hb:q.ha)[g]+=e;
-    for(const x of[d,q]){x.H+=dt;if(u[i]<S.thr)x.low+=dt;x[el?'el':'hp']+=e;if(u[i]<x.min){x.min=u[i];x.mt=t[i]}}}
+    const mo=D.m[i];q.mh[mo]+=dt;q.mk[mo]+=e;if(el)q.me[mo]+=e;q.hh[g]+=dt;(el?q.hb:q.ha)[g]+=e;q.wh[wd][g]+=dt;(el?q.wb:q.wa)[wd][g]+=e;
+    for(const x of[d,q]){x.H+=dt;if(u[i]<S.thr)x.low+=dt;x[el?'el':'hp']+=e;x.ph+=ph;x.pe+=pe;if(u[i]<x.min){x.min=u[i];x.mt=t[i]}}}
   // Typical day: every date gets one value per minute, held over gaps of up to 5 minutes, so an extra or missing reading cannot tip the median.
-  for(const d of days.values()){const m=Array(1440);for(let i=d.i0;i<=d.i1;i++){const k=Math.min(1439,(t[i]-d.k)/6e4|0),o=m[k]||(m[k]={u:0,l:0,g:0,a:0,n:0});o.u+=u[i];o.l+=l[i];o.g+=D.pc[i];o.a+=D.am[i];if(D.am[i]<q.a0)q.a0=D.am[i];if(D.am[i]>q.a1)q.a1=D.am[i];o.n++;o.m=D.m[i]}
-    let last=null,at=-9;for(let k=0;k<1440;k++){if(m[k]){last=m[k];at=k}else if(k-at>5)last=null;if(!last)continue;q.U[k].push(last.u/last.n);q.L[k].push(last.l/last.n);const g=last.g/last.n;if(g===g)q.G[k].push(g);const y=last.a/last.n;if(y===y)q.A[k].push(y);q.V[k][last.m]++}}
-  q.u=q.U.map(x=>med(x));q.l=q.L.map(med);q.g=q.G.map(med);q.a=q.A.map(med);q.c=q.U.map(x=>x.length?x[0]:null);let pv=null;q.v=q.V.map(a=>{const x=Math.max(...a);return pv=x>0?(pv!=null&&a[pv]===x?pv:a.indexOf(x)):null});q.list=[...days.values()];Q=q}
+  // It takes the dates of the days of the week in view, when the selection holds both weekdays and weekend days.
+  q.list=[...days.values()];const both=new Set(q.list.map(d=>isWeekend(dayOf(d.k)))).size===2,kind=both?S.typ:'all',inKind=w=>kind==='all'||isWeekend(w)===(kind==='we');
+  q.typ={kind,both,days:[0,1,2,3,4,5,6].filter(inKind),list:q.list.filter(d=>inKind(dayOf(d.k)))};typSlots(q);
+  for(const d of q.list){const used=inKind(dayOf(d.k)),m=Array(1440);for(let i=d.i0;i<=d.i1;i++){const k=Math.min(1439,(t[i]-d.k)/6e4|0),o=m[k]||(m[k]={u:0,l:0,g:0,a:0,n:0});o.u+=u[i];o.l+=l[i];o.g+=D.pc[i];o.a+=D.am[i];if(D.am[i]<q.a0)q.a0=D.am[i];if(D.am[i]>q.a1)q.a1=D.am[i];o.n++;o.m=D.m[i]}
+    let last=null,at=-9;for(let k=0;k<1440;k++){if(m[k]){last=m[k];at=k}else if(k-at>5)last=null;if(!last||!used)continue;q.U[k].push(last.u/last.n);q.L[k].push(last.l/last.n);const g=last.g/last.n;if(g===g)q.G[k].push(g);const y=last.a/last.n;if(y===y)q.A[k].push(y);q.V[k][last.m]++}}
+  q.u=q.U.map(x=>med(x));q.l=q.L.map(med);q.g=q.G.map(med);q.a=q.A.map(med);q.c=q.U.map(x=>x.length?x[0]:null);let pv=null;q.v=q.V.map(a=>{const x=Math.max(...a);return pv=x>0?(pv!=null&&a[pv]===x?pv:a.indexOf(x)):null});Q=q}
 
 /* ---------- rate of change ---------- */
 // How much each sensor changed in the 10 minutes up to reading i, in °F: {u,l}. The sensors jitter by up to half a
@@ -118,6 +140,41 @@ const isUse=o=>o.kind==='use'||(o.kind==='maybe'&&!S.only);
 const sizeOf=x=>x.F>=18?'Large':x.F>=9?'Medium':'Small';
 const sure={use:'Likely',maybe:'Less certain',timer:'Repeats daily',pump:'Recirculation pump start'};
 
+/* ---------- recovery after a use ---------- */
+// How long after use o stopped until the average of both sensors was back within 1°F of where it was before.
+// uses are the estimated uses, to say whether another one came first.
+function recovery(X,o,uses=[]){const{t,u,l}=X,target=(o.u0+o.l0)/2-1,avg=i=>(u[i]+l[i])/2,others=uses.filter(q=>q!==o&&q.t0>o.t0&&isUse(q));
+  let i=0,b=t.length;while(i<b){const m=(i+b)>>1;t[m]<o.t1?i=m+1:b=m}
+  for(let was=o.t1;i<t.length;was=t[i++]){if(t[i]-was>18e5)return{state:'unknown'};
+    if(avg(i)>=target)return{state:'done',minutes:(t[i]-o.t1)/6e4,again:others.some(q=>q.t0<t[i])}}
+  // Still going. How long is left depends on whether the heating element comes on, so it is not guessed.
+  return{state:'going',minutes:Math.max(0,(t.at(-1)-o.t1)/6e4)}}
+// In words, to the nearest 5 minutes.
+function recoveryText(r){const long=m=>{const v=Math.round(m/5)*5,h=v/60|0;return h?`${h} h${v%60?` ${v%60} min`:''}`:`${v} min`};
+  if(r.state==='unknown')return'Not known';
+  if(r.state==='going')return r.minutes<5?'Not yet':`Not yet, ${long(r.minutes)} so far`;
+  return(r.minutes<5?'Under 5 min':`About ${long(r.minutes)}`)+(r.again?', incl. another use':'')}
+
+/* ---------- zoom ---------- */
+// A view is [h0,h1], in hours of the day shown, at least an hour wide; null is the whole day.
+function zoomTo(a,b){const w=Math.min(24,Math.max(1,b-a)),h0=Math.max(0,Math.min(24-w,(a+b-w)/2));return h0<=.05+1e-9&&h0+w>=23.95-1e-9?null:[h0,h0+w]}
+// Zooms by factor (under 1 is closer) keeping hour h where it is on screen.
+function zoomAt(view,h,factor){const[h0,h1]=view||[0,24],w=Math.min(24,Math.max(1,(h1-h0)*factor)),a=h-Math.max(0,Math.min(1,(h-h0)/(h1-h0)))*w;return zoomTo(a,a+w)}
+// Two fingers that began at a and b, as shares of the plot's width over view, are now at c and d. The times under them
+// stay under them. Fingers that began nearly one above the other only move the view.
+function pinchZoom(view,a,b,c,d){const[h0,h1]=view||[0,24],w0=h1-h0,apart=Math.abs(b-a),
+  w=Math.min(24,Math.max(1,apart<.08?w0:w0*apart/Math.max(.02,Math.abs(d-c)))),x=h0+(a+b)/2*w0-(c+d)/2*w;return zoomTo(x,x+w)}
+// Moves a view just far enough to hold hour h.
+function panTo(view,h){if(!view)return null;const[h0,h1]=view,m=1/60,d=h<h0?h-m-h0:h>h1?h+m-h1:0;return zoomTo(h0+d,h1+d)}
+// Minutes between hour labels for a view so many hours wide on a plot px wide: the finest whose labels keep apart.
+const tickStep=(hours,px)=>[5,10,15,30,60,120,180,360,720].find(s=>s/60/hours*px>=(s<60?48:34))||1440;
+const ticks=([h0,h1],step)=>{const o=[];for(let m=Math.ceil(h0*60/step-1e-6)*step;m<=h1*60+1e-6;m+=step)o.push(m/60);return o};
+const tickLabel=h=>{const m=Math.round(h*60),a=(m/60|0)%24;return m%60?`${a%12||12}:${String(m%60).padStart(2,'0')}${a<12?'a':'p'}`:hr(m/60)};
+// Where a line of [hour, value] points was last seen in a view: at the right edge when it carries on past it.
+function lastShown(p,[h0,h1]){let was=null,last;for(const q of p){if(q[1]==null){was=null;continue}
+  if(q[0]>h1)return was&&was[0]<h1?[h1,was[1]+(q[1]-was[1])*(h1-was[0])/(q[0]-was[0])]:last;
+  if(q[0]>=h0)last=q;was=q}return last}
+
 /* ---------- why the heat pump stopped ---------- */
 // The heater reports no reason, so this works it out from the readings around each stop.
 const AIR=41; // Navien's lowest air temperature for running the heat pump
@@ -128,6 +185,37 @@ function findStops(){const {t,u,l,f,m,sp,tu,er,am}=D,o=[];let on=null;
     const why=er[i]?`Error code ${er[i]}`:m[i]===6?'Heater turned off':m[i]!==m[was]?`Switched to ${MODES[m[i]][0]} mode`:!(set>0)?'Unknown: set temperature not saved for this date':hi>=set-.3&&a>=set-2?'Reached the set temperature':am[i]<=AIR+1?'Ambient air too cold for the heat pump':am[i]>=112?'Ambient air too hot for the heat pump':tu[i]&&a>=set-12?'Stopped early in time-of-use hours':'No clear reason in the log';
     o.push({t:t[i],ran:on==null?null:t[i]-on,why,u:u[w],l:l[w],set,am:am[i]});on=null}
   return o}
+
+/* ---------- heat pump performance ---------- */
+// Ten-minute steps in which the heat pump ran alone, as {t,low,rise,kw,air}: when it starts, the bottom reading then,
+// how much that rose by the end, the average power and the ambient air. A run is readings with the heat pump on and the
+// element off, with no gap of 5 minutes or more. Its first 10 minutes are skipped, and so is any step with one of
+// `uses` in it or in the 10 minutes before it. One pass: every index below only moves forward.
+function heatSteps(X,uses){const{t,w,f,l,am}=X,n=t.length,STEP=6e5,NEAR=9e4,out=[],busy=[...uses].sort((p,q)=>p.t0-q.t0);let u=0;
+  for(let a=0,b;a<n;a=b+1){b=a;if((f[a]&3)!==1)continue;
+    while(b+1<n&&(f[b+1]&3)===1&&t[b+1]-t[b]<3e5)b++;
+    let from=a,last=a,i=a; // the first reading within 1.5 min, the last at or before a time, and the last at or before q
+    // The bottom reading at a time: the mean within 1.5 min of it, or on a straight line between its neighbors.
+    const at=x=>{while(from<=b&&t[from]<x-NEAR)from++;let s=0,k=0;for(let j=from;j<=b&&t[j]<=x+NEAR;j++){s+=l[j];k++}
+      if(k)return s/k;while(last<b&&t[last+1]<=x)last++;return l[last]+(x-t[last])/(t[last+1]-t[last])*(l[last+1]-l[last])};
+    let low=null;
+    for(let q=t[a]+STEP;q+STEP<=t[b];q+=STEP){const end=q+STEP,start=low??at(q),next=at(end);low=next;
+      while(u<busy.length&&busy[u].t1<=q-STEP)u++;
+      if(u<busy.length&&busy[u].t0<end)continue;
+      while(i<b&&t[i+1]<=q)i++;
+      let e=0,air=0,k=0;for(let j=i;j<b&&t[j]<end;j++){e+=w[j]*Math.max(0,Math.min(end,t[j+1])-Math.max(q,t[j]));if(t[j]>=q&&am[j]===am[j]){air+=am[j];k++}}
+      if(k)out.push({t:q,low:start,rise:next-start,kw:e/STEP/1000,air:air/k})}}
+  return out}
+// The bottom temperatures at the start of the steps, cut into five equal ranges.
+function heatRanges(steps){let lo=Infinity,hi=-Infinity;for(const s of steps){if(s.low<lo)lo=s.low;if(s.low>hi)hi=s.low}
+  return{lo,hi,bounds:[0,1,2,3,4,5].map(k=>k<5?lo+(hi-lo)*k/5:hi)}}
+// k: 0 is every step, 1 the coldest range and 5 the hottest, which holds the highest reading too.
+const inRange=(s,k,{bounds})=>!k||(s.low>=bounds[k-1]&&(k===5||s.low<bounds[k]));
+// Least squares of one figure on the ambient air. null with under 20 points, under 3 dates or air within 5°F.
+function trendOf(points,key){const n=points.length,dates=new Set(points.map(p=>Math.floor(p.t/DAY))).size;let a=Infinity,b=-Infinity,x=0,y=0;
+  for(const p of points){if(p.air<a)a=p.air;if(p.air>b)b=p.air;x+=p.air;y+=p[key]}
+  if(n<20||dates<3||!(b-a>=5))return null;x/=n;y/=n;let xy=0,xx=0;for(const p of points){xy+=(p.air-x)*(p[key]-y);xx+=(p.air-x)**2}
+  const slope=xy/xx;return{slope,at:v=>y+slope*(v-x),n,dates,spread:b-a}}
 
 /* ---------- schedule ---------- */
 // SC.e: {d:[weekday numbers, 0 is Sunday], m:minutes after midnight, mode, temp}. It comes from schedule.json or the log.

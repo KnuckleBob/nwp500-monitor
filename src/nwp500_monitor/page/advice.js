@@ -11,11 +11,9 @@ const MIN=6e4,HALF=30,STEP=3e5;
 const quantile=(a,p)=>{const s=[...a].sort((x,y)=>x-y),i=(s.length-1)*p,j=Math.floor(i);return s[j]+(s[Math.ceil(i)]-s[j])*(i-j)};
 const sum=a=>a.reduce((x,y)=>x+y,0);
 const dow=k=>new Date(k).getUTCDay();
-const weekend=w=>w===0||w===6;
 const at=m=>clock((((m%1440)+1440)%1440)/60);
-const WEEKDAY='Sunday Monday Tuesday Wednesday Thursday Friday Saturday'.split(' ');
 const dayNames=(d,shift=0)=>{const s=d.map(x=>(x+shift+7)%7).sort(),k=s.join();
-  return k==='1,2,3,4,5'?'Monday to Friday':k==='2,3,4,5,6'?'Tuesday to Saturday':k==='0,1,2,3,4'?'Sunday to Thursday':k==='0,6'?'Saturday and Sunday':s.length===7?'every day':s.map(x=>WEEKDAY[x]).join(', ')};
+  return k==='1,2,3,4,5'?'Monday to Friday':k==='2,3,4,5,6'?'Tuesday to Saturday':k==='0,1,2,3,4'?'Sunday to Thursday':k==='0,6'?'Saturday and Sunday':s.length===7?'every day':s.map(x=>WEEK[x]).join(', ')};
 const count=(n,one,many=one+'s')=>`${n} ${n===1?one:many}`;
 // Which mornings, unless it is all of them.
 const morning=d=>d.length<7?` (${dayNames(d,1)})`:'';
@@ -84,10 +82,13 @@ function windows(days,uses,has){
     return{from,length,share:used/of,size:med(sizes),used,of}}).sort((a,b)=>a.from-b.from)}
 
 function needs(sv,uses){const counted=uses.filter(isUse),good=sv.dates.filter(d=>d.hours>=ADVICE.goodHours),
-    split=good.filter(d=>!weekend(dow(d.k))).length>=5&&good.filter(d=>weekend(dow(d.k))).length>=3;
-  const groups=(split?[['Weekdays',[1,2,3,4,5]],['Weekends',[0,6]]]:[['All days',[0,1,2,3,4,5,6]]]).map(([name,d])=>{
-    const days=sv.dates.filter(x=>d.includes(dow(x.k)));return{name,d,days,windows:windows(days,counted,sv.has)}});
-  return{split,groups}}
+    wk=weekdays(),we=[...S.weekend],oneKind=!wk.length||!we.length,
+    split=!oneKind&&good.filter(d=>!isWeekend(dow(d.k))).length>=5&&good.filter(d=>isWeekend(dow(d.k))).length>=3;
+  const groups=(split?[['Weekdays',wk],['Weekends',we]]:[['All days',[0,1,2,3,4,5,6]]]).map(([name,d])=>{
+    // The heading names the days when they are not the usual Monday to Friday and Saturday and Sunday.
+    const days=sv.dates.filter(x=>d.includes(dow(x.k))),label=!split||wk.join()==='1,2,3,4,5'?name:`${name} (${dayRange(d)})`;
+    return{name,label,d,days,windows:windows(days,counted,sv.has)}});
+  return{split,oneKind,groups}}
 
 // For each usual time: how often the top ran low, and how full the tank was half an hour before.
 function service(X,sv,need){for(const g of need.groups)for(const w of g.windows){let low=0,of=0;const start=[];
@@ -253,7 +254,7 @@ function aiPrompt(f,goal,notes='',heater=null){if(!f.enough)return'';
     `- The top was below ${degrees(S.thr)} for ${f1(f.lowHours)} h in all.`,
     f.air&&`- Air temperature by the heater: ${t(f.air[0])} to ${t(f.air[1])}.`].filter(Boolean));
   body.push('','## Usual hot water times');
-  for(const g of f.need.groups){body.push(`${g.name}${f.need.split?'':' (too few dates to separate weekdays and weekends)'}:`);
+  for(const g of f.need.groups){body.push(`${g.label}${f.need.split||f.need.oneKind?'':' (too few dates to separate weekdays and weekends)'}:`);
     for(const w of g.windows)body.push(`- ${usualTime(w)}: used on ${w.used} of ${w.of} dates, typical drop ${d(w.size)}${deg()}; top went low on ${w.low} of ${w.lowOf}.`);
     if(!g.windows.length)body.push('- No regular time found.')}
   body.push('',`## Hour by hour (averages per date; temperatures in ${deg()})`,'| Hour | Uses per day | Dates with low top | Heat pump kWh | Element kWh | Median top | Median bottom |','|---|---|---|---|---|---|---|');

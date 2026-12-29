@@ -142,11 +142,15 @@ The top of the tab shows the heater's model, tank size and controller serial num
 
 ### Advice
 
-The **Advice** tab uses the low water line and the hot water use settings. Its goal and household notes are saved in your browser with the other settings. See [How the advice works](advice.md).
+The **Advice** tab uses the low water line, the weekend days and the hot water use settings. Its goal and household notes are saved in your browser with the other settings. See [How the advice works](advice.md).
 
 ### Temperature unit
 
 Under **Charts**, choose °F or °C. °F is the default. It changes only how this page shows temperatures and reads the figures you type. It does not change your other settings, any result, or the heater's own display.
+
+### Weekdays and weekend
+
+Pick the days that count as your weekend, or days off. The others are weekdays. Saturday and Sunday are the weekend to begin with. **Typical day** on the History tab can show all days, weekdays or the weekend, when the dates chosen hold both kinds. The Advice tab uses the same days for your usual hot water times. If you pick no day, or all seven, there is nothing to split. The usual schedule that the page works out from the log, when the heater reports none, still treats Monday to Friday alike and Saturday and Sunday alike.
 
 ### Recirculation pump (optional)
 
