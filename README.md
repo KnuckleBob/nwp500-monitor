@@ -2,6 +2,13 @@
 
 nwp500-monitor records readings from a Navien NWP500 heat pump water heater and shows them as charts in your web browser. It runs on your own computer and keeps the readings there.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/now-dark.png">
+  <img src="docs/images/now-light.png" alt="The Now tab: the tank with its top and bottom temperatures, today's figures, and today's charts of temperature, domestic hot water, electricity and ambient air">
+</picture>
+
+*The Now tab, shown with made-up readings.*
+
 This is an unofficial project. Navien did not make it and does not support it. It talks to Navien's online service through the [nwp500-python](https://github.com/eman/nwp500-python) library. It only asks the heater for its status and schedule. It does not change any heater setting.
 
 ## How the parts fit
