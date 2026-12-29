@@ -18,6 +18,7 @@
     <div role="tablist" aria-label="Sections">
       <button role="tab" id="t-now" data-tab="now" aria-controls="p-now" aria-selected="true">Now</button>
       <button role="tab" id="t-history" data-tab="history" aria-controls="p-history" aria-selected="false" tabindex="-1">History</button>
+      <button role="tab" id="t-advice" data-tab="advice" aria-controls="p-advice" aria-selected="false" tabindex="-1">Advice</button>
       <button role="tab" id="t-settings" data-tab="settings" aria-controls="p-settings" aria-selected="false" tabindex="-1">Settings</button>
     </div>
     <p id="state"><span id="sst"></span><span id="sas"></span></p>
@@ -36,7 +37,7 @@
       <div id="tside">
         <div id="tankbox"><canvas id="tank" role="img" aria-label="The tank now"></canvas><p id="lup"></p><p id="llo"></p></div>
         <p class="key"><span><span id="c0"></span><i class="ramp" id="cramp"></i><span id="c1"></span></span><span id="lkw"><i class="line ink"></i><span id="lk"></span></span></p>
-        <p class="sub">Color away from the two sensors is estimated.</p>
+        <p class="sub">The heater measures temperature only at the two dots. The colors everywhere else are estimates.</p>
         <dl id="nl" class="facts"></dl>
       </div>
       <section id="sofar" aria-labelledby="h-today" hidden>
@@ -152,6 +153,45 @@
 </main>
 </div>
 
+<div id="p-advice" class="w" role="tabpanel" aria-labelledby="t-advice" hidden>
+<h2 id="ah">Advice</h2>
+<p class="sub" id="asub">Advice appears once there are readings.</p>
+<p class="sub" id="aerr" role="alert" hidden></p>
+<div id="abody" hidden>
+  <ol id="asug" class="sug"></ol>
+  <section id="a-times" aria-labelledby="h-times">
+    <h3 id="h-times">Your usual hot water times</h3>
+    <p class="sub">Estimated from drops in tank temperature. A time is usual when hot water use starts in it on at least 4 in 10 dates.</p>
+    <div id="atimes"></div>
+  </section>
+  <section id="a-why" aria-labelledby="h-ran">
+    <h3 id="h-ran">Why the heating element ran</h3>
+    <p class="sub" id="awn"></p>
+    <div class="scroll" id="aww" tabindex="0" role="region" aria-labelledby="h-ran"><table class="causes"><thead><tr><th>Cause</th><th>Times</th><th>Hours</th><th>kWh</th><th>Share</th></tr></thead><tbody id="awb"></tbody></table></div>
+  </section>
+  <section id="a-hours" aria-labelledby="h-hours">
+    <h3 id="h-hours">When the heating element ran</h3>
+    <p class="sub" id="ahn"></p>
+    <p class="key" id="akey"></p>
+    <svg id="achart" tabindex="0" role="img" aria-label="Electricity used with the heating element on, by hour of the day"></svg>
+  </section>
+  <section id="a-ai" aria-labelledby="h-ai">
+    <h3 id="h-ai">Ask an AI</h3>
+    <p class="sub">This page sends nothing anywhere. It writes a summary for you to paste into Claude, ChatGPT or another assistant. The summary leaves out your login, serial number, name, location and dates, but it shows when your household uses hot water.</p>
+    <p class="fl" id="agl">Goal</p>
+    <div class="seg" id="agoal" role="group" aria-labelledby="agl"><button data-g="balanced">Balanced</button><button data-g="water">Always enough hot water</button><button data-g="element">Least heating element use</button></div>
+    <label class="fl" for="anotes">About your household (optional)</label>
+    <p class="sub" id="anh">How many people, fixed shower times, electricity prices by time of day. Up to 1,000 characters. It goes into the prompt as you type it.</p>
+    <textarea id="anotes" rows="3" maxlength="1000" aria-describedby="anh"></textarea>
+    <div id="apbox">
+      <label class="fl" for="aprompt">Prompt</label>
+      <textarea id="aprompt" rows="14" readonly></textarea>
+    </div>
+    <p class="row copy"><button class="btn" id="acopy">Copy prompt</button><span id="acs" role="status"></span></p>
+  </section>
+</div>
+</div>
+
 <div id="p-settings" class="w" role="tabpanel" aria-labelledby="t-settings" hidden>
 <h2>Settings</h2>
 <p class="sub">Changes take effect at once. They are saved in this browser, not on the computer that logs.</p>
@@ -210,6 +250,7 @@
 <svg class="defs" aria-hidden="true" width="0" height="0"><defs><pattern id="hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="5" class="h0"/><rect width="2" height="5" class="h1"/></pattern></defs></svg>
 <script src="calc.js"></script>
 <script src="long.js"></script>
+<script src="advice.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

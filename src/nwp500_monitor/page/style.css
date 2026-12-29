@@ -65,8 +65,7 @@ svg.defs{position:absolute;width:0;height:0}
 [role=tab]:focus-visible{outline-offset:-4px;box-shadow:none}
 #state{margin-left:auto;text-align:right;font-size:14px;line-height:1.25}
 body[data-tab=now] #sst,body:not([data-tab=now]) #sas{display:none}
-@media (max-width:420px){[role=tablist]{gap:18px}#state{font-size:13px}}
-@media (max-width:360px){#state{font-size:12px;line-height:1.2}}
+@media (max-width:559px){[role=tablist]{gap:22px}.tabs .w{flex-wrap:wrap}#state{width:100%;margin:0;padding-block:0 5px;text-align:left;font-size:13px}}
 .bar{container-type:inline-size;position:sticky;top:var(--tabh,49px);z-index:5;background:var(--bg);border-block:1px solid var(--line)}
 .barrow{display:flex;align-items:center;gap:8px 14px;padding-block:10px}.barrow>*{flex:none}
 .pager{display:flex;align-items:center;gap:2px}
@@ -100,6 +99,21 @@ button:disabled{opacity:.4;cursor:default}
   .pre{flex-wrap:wrap;width:100%}.pre button{padding:0 6px}
 }
 @media (max-height:500px){.bar,.tabs{position:static}}
+
+/* ---- advice ---- */
+#p-advice{padding-block:30px 10px}
+#p-advice section{margin-top:28px;border-top:1px solid var(--line);padding-top:20px}
+#p-advice h3{margin:0 0 6px}
+#p-advice h4{margin:16px 0 0;font-size:16px}
+.sug{margin:8px 0 0;padding-left:1.3em;max-width:72ch}.sug li{margin-top:22px}.sug li::marker{font-weight:600;font-size:20px}.sug p{margin-top:6px}
+#atimes table,.causes{max-width:640px}.causes td:first-child,.causes th:first-child{white-space:normal}
+.fl{display:block;margin-top:18px;font-weight:600}
+textarea{display:block;width:100%;max-width:72ch;margin-top:8px;padding:10px;font:inherit;color:inherit;background:var(--card);border:1px solid var(--edge);border-radius:4px;resize:vertical}
+#aprompt{font-size:14px;max-width:82.3ch}
+#agoal{margin-top:6px;max-width:100%}
+.copy{align-items:center}#acs{font-size:14px;color:var(--mut)}
+@media (max-width:599px){#nl div:first-child{grid-column:1/-1}}
+@media (max-width:559px){#agoal{display:flex;flex-direction:column;align-items:stretch}#agoal button{min-height:44px;text-align:left;white-space:normal}#p-advice th,#p-advice td{padding-inline:6px;white-space:normal}}
 
 /* ---- settings ---- */
 #p-settings{padding-block:30px 10px}

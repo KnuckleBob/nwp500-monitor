@@ -223,7 +223,7 @@ function nowState(){const ps=(LIST||[]).slice(-7).map(x=>got.get(x)).filter(Bool
   for(const[id,v,where,d]of[['lup',X.u[i],'top',r&&r.u],['llo',X.l[i],'bottom',r&&r.l]])$(id).innerHTML=`<b>${f1(temp(v))}${deg()}</b>at the ${where}${change(d)}`;
   $('old').textContent=stale?'The collector may have stopped. Run “nwp500 status” on the computer that logs.':'';
   if(key===seen)return;seen=key;const w=X.w[i],last=(N?N.data.uses:findUses(X)).filter(isUse).at(-1),since=last?t-last.t1:0,day=x=>Math.floor(x/DAY);
-  $('nl').innerHTML=[['Since last draw',!last?'None found':since<3e5?'Under 5 min':hm(since),last?`${sizeOf(last)}, ended about ${clock(Math.min(last.t1,t)%DAY/36e5)}${day(last.t1)===day(t)?'':', '+nice(last.t1)}`:'in the last few days'],
+  $('nl').innerHTML=[['Time since last detected hot water use',!last?'None found':since<3e5?'Under 5 min':hm(since),last?`${sizeOf(last)}, ended about ${clock(Math.min(last.t1,t)%DAY/36e5)}${day(last.t1)===day(t)?'':', '+nice(last.t1)}`:'in the last few days'],
     ['Mode',X.nomode||!X.m[i]?'Not recorded':MODES[X.m[i]][0]],
     ['Heating',`${f&2?(f&1?'Heat pump and heating element':'Heating element'):f&1?'Heat pump':'Off'}, ${(w/1000).toFixed(2)} kW`]].map(([a,b,c])=>`<div><dt>${a}</dt><dd>${b}${c?`<small>${c}</small>`:''}</dd></div>`).join('');
   hero(X)}
@@ -375,7 +375,7 @@ async function fresh(){
 const footer=()=>{$('src').textContent=`${LIST.length} day${LIST.length===1?'':'s'} of readings, ${bounds().map(x=>nice(Date.parse(x))).join(' to ')}. Checks for new readings every 10 seconds.`};
 const EVERY=1e4; // every 10 seconds: look for new readings and redraw only when there are some
 async function tick(){if(busy||document.hidden)return;
-  if(tab==='settings')readHeater();
+  if(tab==='settings'||tab==='advice')readHeater();
   if(!tip.hidden&&wait++<6)return;wait=0; // do not pull a chart away from someone reading it, for up to a minute
   busy=true;const me=turn;
   try{const again_=!!N,d=N?await fresh():await server();
@@ -447,16 +447,83 @@ function showHeater(){const h=heater||{},model=h.model?h.model+(h.tank_gallons?`
   $('hnote').textContent=[serial&&'Reported by the heater’s control board. It may differ from the serial number on the heater’s label.',(!model||!serial)&&`${model||serial?'The':'Not reported yet. The'} collector asks when it connects, then once a day.`].filter(Boolean).join(' ')}
 // Asked for while there is nothing, then once an hour. A failure only leaves what is shown.
 async function readHeater(){if(heaterBusy||(heater&&Date.now()-heaterAt<36e5))return;heaterBusy=true;
-  try{const q=await fetch('heater.json',{cache:'no-cache'});if(q.ok||q.status===404){heater=q.ok?await q.json():null;heaterAt=Date.now();showHeater()}}
+  try{const q=await fetch('heater.json',{cache:'no-cache'});if(q.ok||q.status===404){heater=q.ok?await q.json():null;heaterAt=Date.now();showHeater();if(tab==='advice')adPrompt()}}
   catch(e){console.warn('heater.json: '+e.message)}finally{heaterBusy=false}}
 
+/* ---------- advice ---------- */
+// Worked out from the finished dates, and again only when those, the schedule or a setting it uses change.
+let AD=null,adKey='',adDrawn='',adBusy=false;
+// The schedule the dates give, or the heater's own, leaving History's selection as it was.
+function adSchedule(ps,dates){const keep=[D,SC];D=joinDays(ps.slice(-NOW_DAYS),dates);try{setSched();return SC}finally{[D,SC]=keep}}
+function adShow(title,sub,error=''){$('ah').textContent=title;$('asub').textContent=sub;$('aerr').textContent=error;$('aerr').hidden=!error}
+async function drawAdvice(){
+  if(!LIST||adBusy)return;
+  const dates=adviceDates(LIST,todayK()),want=dates.filter(x=>!got.has(x));
+  if(want.length){adBusy=true;const pr=$('prog');let done=0;pr.value=0;pr.hidden=false;
+    if(!AD)adShow('Advice','Loading readings…');
+    try{await Promise.all(Array.from({length:6},async()=>{for(let x;(x=want.shift());){got.set(x,await loadDay(x));pr.value=++done/(done+want.length)}}))}
+    catch(e){adShow('Advice','',`The readings for advice could not be loaded. ${e.message} It is tried again with the next new readings.`);$('abody').hidden=!AD;return}
+    finally{adBusy=false;pr.hidden=true}
+    if(tab!=='advice')return}
+  const ps=dates.map(x=>got.get(x)).filter(Boolean),
+    key=JSON.stringify([dates,ps.map(p=>p.t.length),sched,S.thr,S.unit,S.only,S.tim,Object.keys(DET).map(k=>S[k]),S.runs]);
+  try{
+    if(key!==adKey){AD=ps.length?advise(joinDays(ps,dates),adSchedule(ps,dates)):null;adKey=key}
+    adPaint(dates)}
+  catch(e){console.error(e);AD=null;adKey=adDrawn='';$('abody').hidden=true;adShow('Advice','',`Advice could not be worked out: ${e.message}`)}}
+function adPaint(dates){
+  const f=AD,now_=adKey+document.body.clientWidth;
+  if(!f){adShow(`0 of ${ADVICE.minDays} days logged so far`,`A day counts when at least ${ADVICE.goodHours} hours were logged. Today counts once it is over.`);$('abody').hidden=true;return}
+  const on=k=>nice(k).slice(4);
+  adShow(headline(f),`From ${count(f.dates.length,'date')}, ${on(f.dates[0].k)} to ${on(f.dates.at(-1).k)}. ${f.enough?'':`A day counts when at least ${ADVICE.goodHours} hours were logged. `}This is advice only: you make changes in Navien’s app, and this program never changes the heater.`);
+  $('abody').hidden=false;adPrompt();
+  if(now_===adDrawn)return;adDrawn=now_;
+  $('asug').hidden=!f.suggestions.length;
+  $('asug').innerHTML=f.suggestions.map(s=>`<li><h3>${esc(s.title)}</h3><p>${esc(s.why)}</p>${s.change?`<p class="do"><b>Change:</b> ${esc(s.change)}</p>`:''}<p><b>${s.change?'Trade-off':'What you can do'}:</b> ${esc(s.tradeoff)}</p>${s.saves>=.5?`<p class="sub">The heating element runs described here used about ${Math.round(s.saves)} kWh a week. A change may not save all of it.</p>`:''}</li>`).join('');
+  $('a-times').hidden=$('a-why').hidden=$('a-hours').hidden=!f.describe;
+  if(!f.describe)return;
+  $('atimes').innerHTML=f.need.groups.map(g=>(f.need.split?`<h4>${g.name}</h4>`:'')+(g.windows.length?`<div class="scroll" tabindex="0" role="region" aria-label="Usual hot water times, ${g.name.toLowerCase()}"><table><thead><tr><th>Time</th><th>Used on</th><th>Size</th><th>Water low on</th></tr></thead><tbody>${g.windows.map(w=>`<tr><td>${usualTime(w)}</td><td>${w.used} of ${w.of}</td><td>${sizeOf({F:w.size})}</td><td>${w.low} of ${w.lowOf}</td></tr>`).join('')}</tbody></table></div>`
+    :`<p class="sub">No time of day stands out: hot water use does not start at the same time on enough dates.</p>`)).join('')+(f.need.split?'':'<p class="sub">Weekdays and weekends are shown together until there are enough of each.</p>');
+  $('awn').textContent=f.causes.length?`${f1(f.total)} kWh in all was used while the heating element ran. The heat pump often runs at the same time, and its share is included.`:'The heating element did not run on these dates.';
+  $('aww').hidden=!f.causes.length;
+  $('awb').innerHTML=f.causes.map(c=>`<tr><td>${c.label}</td><td>${c.times}</td><td>${f1(c.hours)}</td><td>${f1(c.kwh)}</td><td>${c.share<.005?'under 1':Math.round(c.share*100)}%</td></tr>`).join('');
+  $('a-hours').hidden=!f.total;if(f.total)adChart(f)}
+const AD_KINDS=[['scheduled','var(--hot)','At a scheduled change'],['draw','var(--cold)','During or after hot water use'],['other','var(--mut)','Anything else']];
+function adChart(f){const e=$('achart'),w=e.clientWidth,H=240,keep=[M.l,M.r,M.t,M.b];M.l=40;M.r=10;M.t=14;M.b=26;
+  const tot=f.hourly.map(h=>h.scheduled+h.draw+h.other),mx=Math.max(1,...tot),st=[.5,1,2,5,10,20,50,100].find(v=>mx/v<=5)||200,F=frame(w,H,0,mx*1.08,st,'',false),bw=F.X(1)-F.X(0),usual=f.need.groups.flatMap(g=>g.windows);
+  let s=F.s;
+  // Usual times are shaded behind the bars, in two parts when one runs past midnight.
+  for(const u of usual){const a=u.from/60,b=a+u.length/60;for(const[x,y]of b>24?[[a,24],[0,b-24]]:[[a,b]])s+=`<rect x="${F.X(x)}" y="${M.t}" width="${F.X(y)-F.X(x)}" height="${H-M.t-M.b}" fill="var(--shade)"/>`}
+  f.hourly.forEach((h,i)=>{let base=0;for(const[k,c]of AD_KINDS){if(h[k]>mx*.004)s+=`<rect x="${F.X(i)+1}" y="${F.Y(base+h[k])}" width="${Math.max(1,bw-2)}" height="${F.Y(base)-F.Y(base+h[k])}" fill="${c}"/>`;base+=h[k]}});
+  markup($('akey'),AD_KINDS.filter(([k])=>f.hourly.some(h=>h[k]>0)).map(([,c,n])=>`<span><i class="box" data-style="background:${c}"></i>${n}</span>`).join('')+(usual.length?'<span><i class="box shade"></i>Usual hot water times</span>':''));
+  $('ahn').textContent=`kWh in each hour of the day, added up over ${count(f.dates.length,'date')}.`;
+  put(e,w,H,s+hours(F.X,H-7,w));
+  hover(e,F.X,H,24,i=>`${clock(i)}–${clock(i+1)}\n${f1(tot[i])} kWh in all${AD_KINDS.filter(([k])=>f.hourly[i][k]>0).map(([k,,n])=>`\n${n} ${f1(f.hourly[i][k])}`).join('')}`);
+  [M.l,M.r,M.t,M.b]=keep}
+// The goal, the notes and the prompt made from them.
+function adPrompt(){
+  document.querySelectorAll('#agoal button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.g===S.goal));
+  if(document.activeElement!==$('anotes'))$('anotes').value=S.notes;
+  const text=AD?aiPrompt(AD,S.goal,S.notes,heater):'';
+  $('apbox').hidden=!text;$('acopy').disabled=!text;
+  if(!text)$('acs').textContent=`Available after ${ADVICE.minDays} logged days.`;
+  else if($('aprompt').value!==text){$('aprompt').value=text;$('acs').textContent=''}}
+$('agoal').onclick=e=>{const g=e.target.dataset.g;if(g){S.goal=g;save();adPrompt()}};
+$('anotes').oninput=e=>{S.notes=e.target.value;save();adPrompt()};
+// navigator.clipboard only exists over https or on this computer itself; the page is often served over plain http.
+$('acopy').onclick=async()=>{const t=$('aprompt'),done=()=>{$('acs').textContent='Copied. Paste it into your assistant.'};
+  try{if(navigator.clipboard){await navigator.clipboard.writeText(t.value);return done()}}catch{}
+  t.focus({preventScroll:true});t.select();let ok=false;try{ok=document.execCommand('copy')}catch{}
+  if(ok)done();else $('acs').textContent='Could not copy. The prompt is selected: press Ctrl+C, or Cmd+C on a Mac.'};
+
 /* ---------- tabs ---------- */
-const TABS=['now','history','settings'],tabOf=h=>TABS.includes(h.slice(1))?h.slice(1):'now',place_={};
+const TABS=['now','history','advice','settings'],tabOf=h=>TABS.includes(h.slice(1))?h.slice(1):'now',place_={};
 function drawHistory(){if(!LIST)return;if(!D){if(!wantH){wantH=true;$('find').textContent='Loading readings…';go()}return}
   if(hstale){hstale=false;if(D.coarse)scan()}render()}
 function draw(){
   if(tab==='history')return drawHistory();
   hide();syncControls();
+  if(tab==='advice'){readHeater();return drawAdvice()}
   if(tab==='settings'){showHeater();readHeater();return drawPreview()}
   if(LIST)nowState();drawTank();drawToday()}
 function showTab(name){if(name===tab)return;if(tab)place_[tab]=scrollY;hide();tab=name;document.body.dataset.tab=name;
@@ -466,7 +533,7 @@ function showTab(name){if(name===tab)return;if(tab)place_[tab]=scrollY;hide();ta
 // How much of the window the rows that stick to the top cover, so that jumps land below them.
 function tops(){const a=$('tabs').offsetHeight,d=document.documentElement.style;d.setProperty('--tabh',a+'px');d.setProperty('--barh',a+(tab==='history'?$('bar').offsetHeight:0)+8+'px')}
 $('tabs').onclick=e=>{const n=e.target.closest('[role=tab]')?.dataset.tab;if(n&&n!==tab)location.hash=n};
-$('tabs').onkeydown=e=>{const i=TABS.indexOf(e.target.dataset.tab);if(i<0)return;const j={ArrowRight:(i+1)%3,ArrowLeft:(i+2)%3,Home:0,End:2}[e.key];if(j==null)return;e.preventDefault();$('t-'+TABS[j]).focus({preventScroll:true});location.hash=TABS[j]};
+$('tabs').onkeydown=e=>{const i=TABS.indexOf(e.target.dataset.tab);if(i<0)return;const n=TABS.length,j={ArrowRight:(i+1)%n,ArrowLeft:(i+n-1)%n,Home:0,End:n-1}[e.key];if(j==null)return;e.preventDefault();$('t-'+TABS[j]).focus({preventScroll:true});location.hash=TABS[j]};
 history.scrollRestoration='manual';
 addEventListener('hashchange',()=>showTab(tabOf(location.hash)));
 addEventListener('scroll',hide,{passive:true});

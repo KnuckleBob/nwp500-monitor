@@ -54,7 +54,7 @@ sudo dnf install rpm-build systemd-rpm-macros
 packaging/build-rpm.sh
 ```
 
-The package appears in the `dist` folder, named like `nwp500-monitor-0.7.0-1.noarch.rpm`.
+The package appears in the `dist` folder, named like `nwp500-monitor-0.8.0-1.noarch.rpm`.
 
 On a computer with Docker you can build it in a Red Hat container instead:
 
@@ -67,7 +67,7 @@ The script runs the `docker` command. With Podman you would need something that 
 ### Install it
 
 ```bash
-sudo dnf install ./dist/nwp500-monitor-0.7.0-1.noarch.rpm
+sudo dnf install ./dist/nwp500-monitor-0.8.0-1.noarch.rpm
 ```
 
 ```bash

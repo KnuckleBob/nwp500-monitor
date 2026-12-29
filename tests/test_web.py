@@ -63,7 +63,7 @@ def get(config, path, **headers):
 
 def test_page_and_its_files(config):
     for path, kind in [("/", "text/html"), ("/index.html", "text/html"), ("/app.js", "text/javascript"),
-                       ("/calc.js", "text/javascript"), ("/long.js", "text/javascript"), ("/style.css", "text/css"),
+                       ("/calc.js", "text/javascript"), ("/long.js", "text/javascript"), ("/advice.js", "text/javascript"), ("/style.css", "text/css"),
                        ("/fonts/archivo-latin-wdth-normal.woff2", "font/woff2"), ("/fonts/OFL.txt", "text/plain")]:
         status, headers, body = get(config, path)
         assert (status, headers["Content-Type"].split(";")[0]) == (200, kind), path

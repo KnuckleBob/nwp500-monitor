@@ -7,7 +7,7 @@ const DAY=864e5,MD='Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' '),
 const iso=t=>new Date(t).toISOString().slice(0,10),nice=t=>{const d=new Date(t);return `${WD[d.getUTCDay()]} ${MD[d.getUTCMonth()]} ${d.getUTCDate()}`};
 const clock=h=>{const m=Math.round(h*60)%1440,a=m/60|0;return `${a%12||12}:${String(m%60).padStart(2,'0')} ${a<12?'am':'pm'}`},hr=h=>`${h%12||12}${h%24<12?'a':'p'}`;
 const f1=x=>x.toFixed(1),esc=s=>String(s).replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
-const S={unit:'F',pw:'kw',air:true,n:7,tim:true,use:true,dhw:true,from:'',to:'',view:'agg',thr:105,pon:true,only:false,runs:[]};
+const S={unit:'F',pw:'kw',air:true,n:7,tim:true,use:true,dhw:true,from:'',to:'',view:'agg',thr:105,pon:true,only:false,runs:[],goal:'balanced',notes:''};
 const DET={uMin:4,uFast:1,uGap:15,uSteady:5,uBot:8,uPump:12};Object.assign(S,DET);
 let D=null,Q=null; // D: all rows, Q: the selected range
 /* ---------- units ---------- */
@@ -24,6 +24,8 @@ function restore(saved){Object.assign(S,saved);
   if(S.p0!==undefined){S.runs=[[S.p0,S.p1],[S.p2,S.p3]].filter(([a,b])=>a&&b).map(([a,b])=>({a,b,d:[0,1,2,3,4,5,6]}));for(const k of['p0','p1','p2','p3'])delete S[k]}
   if(!Array.isArray(S.runs))S.runs=[];
   if(S.unit!=='C')S.unit='F';
+  if(S.goal!=='water'&&S.goal!=='element')S.goal='balanced';
+  S.notes=typeof S.notes==='string'?S.notes.slice(0,1000):'';
   delete S.sched;delete S.more} // a pasted schedule and the More charts choice, which the page no longer has
 
 /* ---------- reading the log ---------- */

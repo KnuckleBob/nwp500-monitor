@@ -11,6 +11,16 @@ nwp500-monitor records readings from a Navien NWP500 heat pump water heater and 
 
 This is an unofficial project. Navien did not make it and does not support it. It talks to Navien's online service through the [nwp500-python](https://github.com/eman/nwp500-python) library. It only asks the heater for its status and schedule. It does not change any heater setting.
 
+## Why this exists
+
+This project started with a family complaint: some parts of the day there was plenty of hot water, and at other times there wasn't. Nobody could work out why.
+
+So we started logging the readings that Navien's online service provides, and charted them. The charts let us piece together what was happening. An external recirculation pump ran on a schedule, and each time it started, the temperature in the tank dropped sharply.
+
+With that in view, we adjusted the pump's schedule and the heater's settings in the Navien app. Now there is always hot water when we need it, and the heater still uses little power overall.
+
+If your hot water comes and goes for no clear reason, this may help you find out why.
+
 ## How the parts fit
 
 ```
@@ -28,7 +38,30 @@ Navien online service
 - The **web service** reads the database and serves the page.
 - The **daily clean-up** deletes readings older than the number of days you choose (365 unless you change it).
 
-The page has three tabs. **Now** shows the tank and how fast it is warming or cooling (it compares the last 3 minutes with the 3 minutes ending 10 minutes earlier), with today's figures under it. Beside them are today's charts on one time axis: temperatures, domestic hot water (DHW) %, electricity and ambient air temperature. Today's hot water uses are listed below. **History** shows the dates you choose. **Settings** shows your heater's model and controller serial number, and holds the temperature unit (°F or °C), chart, hot water use and optional recirculation pump settings. A recirculation pump is a separate, external one, not the heat pump.
+The page has four tabs. The pictures here use made-up readings.
+
+**Now** shows the tank and how fast it is warming or cooling (it compares the last 3 minutes with the 3 minutes ending 10 minutes earlier), with today's figures under it. Beside them are today's charts on one time axis: temperatures, domestic hot water (DHW) %, electricity and ambient air temperature. Today's hot water uses are listed below. It is the picture at the top of this page.
+
+**History** shows the dates you choose, as an overview or day by day.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/history-dark.png">
+  <img src="docs/images/history-light.png" alt="The History tab: a grid of top-of-tank temperatures for seven days, and the typical day under it">
+</picture>
+
+**Advice** shows your usual hot water times and why the heating element ran and, once 14 days are logged, suggests schedule changes and writes a prompt you can paste into an AI assistant. See [How the advice works](docs/advice.md).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/advice-dark.png">
+  <img src="docs/images/advice-light.png" alt="The Advice tab: numbered suggestions with their evidence and trade-offs, the usual hot water times, and why the heating element ran">
+</picture>
+
+**Settings** shows your heater's model and controller serial number, and holds the temperature unit (°F or °C), chart, hot water use and optional recirculation pump settings. A recirculation pump is a separate, external one, not the heat pump.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/settings-dark.png">
+  <img src="docs/images/settings-light.png" alt="The Settings tab: the heater model, chart settings, the optional recirculation pump and hot water use detection beside an example day">
+</picture>
 
 ## Supported systems
 
@@ -77,6 +110,7 @@ Then open `http://localhost:8009/`. See [Install on macOS](docs/install-macos.md
 - [Install on Red Hat](docs/install-redhat.md)
 - [Install on macOS](docs/install-macos.md)
 - [Settings and files](docs/configure.md)
+- [How the advice works](docs/advice.md)
 - [Who can open the page](docs/access-control.md)
 - [Move from the older CSV setup](docs/move-from-csv.md)
 - [Upgrade, back up, restore and remove](docs/upgrade-and-remove.md)
@@ -89,10 +123,10 @@ Tested:
 - Automated tests of the collector, database, clean-up, import, commands and web service. They use a stand-in for Navien.
 - Install, upgrade and removal in Red Hat 9 and 10 containers on x86_64, also with a stand-in for Navien.
 - Install, upgrade and removal with Homebrew on an Intel Mac with macOS 26, including the background jobs and the switch from `install.sh`. This also used a stand-in for Navien.
+- A real 80-gallon NWP500 water heater, on a Red Hat 9.9 server.
 
 Not tested yet:
 
-- A real water heater.
 - Apple silicon computers.
 - macOS 27.
 - A server with SELinux enforcing.

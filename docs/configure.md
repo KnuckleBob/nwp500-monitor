@@ -140,6 +140,10 @@ Settings you make on the page's **Settings** tab are saved in your browser, not 
 
 The top of the tab shows the heater's model, tank size and controller serial number, as the heater reports them to Navien's service. The collector asks when it connects, then once a day. Until then the page says "Not reported yet". The serial number is that of the heater's control board. It may differ from the number on the heater's label.
 
+### Advice
+
+The **Advice** tab uses the low water line and the hot water use settings. Its goal and household notes are saved in your browser with the other settings. See [How the advice works](advice.md).
+
 ### Temperature unit
 
 Under **Charts**, choose °F or °C. °F is the default. It changes only how this page shows temperatures and reads the figures you type. It does not change your other settings, any result, or the heater's own display.
