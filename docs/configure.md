@@ -35,7 +35,7 @@ Notes:
 - **`poll_seconds`:** 240 is the most allowed. The page counts no time across a silence of 5 minutes or more, so slower polling would leave gaps in the charts and make the totals wrong. The heater may also send extra readings when it changes what it is doing.
 - **`device`:** setup fills this in with the MAC address if your account has several heaters. The page shows one heater.
 - **`listen`:** on Red Hat, leave it alone. Apache is what other computers talk to, and the service is set up to refuse other computers. On a Mac, see [Open the page to your home network](install-macos.md#open-the-page-to-your-home-network).
-- **`timezone`:** if the computer's zone cannot be worked out, `UTC` is used.
+- **`timezone`:** `nwp500 setup` shows a list to choose from. Scroll with the arrow and page keys, or type part of a city name. Press Enter to choose, or Esc to keep the current setting. To set it without the list, run `nwp500 setup --timezone America/Chicago` (`system` means the same as the computer; on Red Hat, use `sudo`). If the computer's zone cannot be worked out, `UTC` is used. Readings are stored in UTC, so a change only regroups them into days; old CSV logs keep the times worked out when you imported them.
 
 ## Restart after a change
 
@@ -125,9 +125,9 @@ The collector also keeps sign-in tokens in `tokens.json` next to the database, r
 |---|---|---|
 | Settings and login | `/etc/nwp500/` | `~/Library/Application Support/nwp500/` |
 | Database `nwp500.db` | `/var/lib/nwp500/` | `~/Library/Application Support/nwp500/` |
-| Program | `/usr/lib/nwp500/` | `~/Library/Application Support/nwp500/app/` |
+| Program | `/usr/lib/nwp500/` | `~/Library/Application Support/nwp500/app/`, or with Homebrew `$(brew --prefix)/opt/nwp500-monitor/libexec/` |
 | Python and libraries | `/opt/nwp500/` | `~/Library/Application Support/nwp500/env/` |
-| Command | `/usr/bin/nwp500` | `~/.local/bin/nwp500` |
+| Command | `/usr/bin/nwp500` | `~/.local/bin/nwp500`, or with Homebrew `$(brew --prefix)/bin/nwp500` |
 | Services | `nwp500-collector`, `nwp500-web`, `nwp500-env`, `nwp500-prune.timer` | `~/Library/LaunchAgents/com.nwp500.*.plist` |
 | Logs | the system journal | `~/Library/Logs/nwp500/` |
 | Apache | `/etc/httpd/conf.d/nwp500.conf` | not used |

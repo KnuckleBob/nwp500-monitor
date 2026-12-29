@@ -82,6 +82,16 @@ def mac_base() -> Path:
     return Path.home() / "Library/Application Support/nwp500"
 
 
+def mac_app() -> Path:
+    """The program folder; the launcher says where it is."""
+    override = os.environ.get("NWP500_APP")
+    return Path(override) if override else mac_base() / "app"
+
+
+def from_homebrew() -> bool:
+    return mac_app() != mac_base() / "app"
+
+
 def config_dir() -> Path:
     override = os.environ.get("NWP500_CONFIG_DIR")
     if override:
@@ -177,6 +187,39 @@ def ask_login() -> tuple[str, str]:
     if not email or not password:
         raise SetupError("Both the email and the password are needed.")
     return email, password
+
+
+# --- time zone ---------------------------------------------------------------
+
+
+def configured_timezone() -> str:
+    """The setting as written ("" if unset); load_config gives the zone in effect."""
+    try:
+        data = tomllib.loads((config_dir() / "config.toml").read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # load_config reports what is wrong
+        return ""
+    return str(data.get("timezone", "")).strip()
+
+
+def can_ask(args: object) -> bool:
+    return not getattr(args, "yes", False) and sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def set_up_timezone(args: object, wanted: str | None) -> None:
+    """Take --timezone, or else ask; then say which zone is in use."""
+    from nwp500_monitor import config, timezones
+
+    current, system = configured_timezone(), config.system_timezone(use_tz=False)
+    choice = wanted
+    if choice is None and can_ask(args):
+        choice = timezones.pick(current, system)
+    if choice is None:
+        choice = current
+    elif choice != current:
+        set_config_value("timezone", choice)
+    if not timezones.valid(choice):
+        return  # left as it was; load_config says what is wrong
+    say(f"Time zone: {choice}" if choice else f"Time zone: {system} (same as this computer)")
 
 
 # --- talking to Navien -------------------------------------------------------
@@ -533,6 +576,27 @@ def set_up_apache(args: object, port: int) -> None:
 # --- macOS -------------------------------------------------------------------
 
 
+def create_mac_config() -> None:
+    """The first settings file; install.sh writes its own, Homebrew cannot."""
+    source, target = mac_app() / "config-macos.toml", config_dir() / "config.toml"
+    if target.exists() or not source.is_file():
+        return
+    with os.fdopen(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as file:
+        file.write(source.read_bytes())
+
+
+def remove_script_install() -> bool:
+    """Remove install.sh's program folder and command link. True if any was there."""
+    app = mac_base() / "app"
+    link = Path.home() / ".local/bin/nwp500"
+    found = app.is_dir()
+    if link.is_symlink() and Path(os.readlink(link)).parent == app:
+        link.unlink()
+        found = True
+    remove(app)
+    return found
+
+
 def agent_dir() -> Path:
     return Path.home() / "Library/LaunchAgents"
 
@@ -542,7 +606,7 @@ def domain() -> str:
 
 
 def start_mac_agents() -> None:
-    templates = mac_base() / "app/launchd"
+    templates = mac_app() / "launchd"
     agent_dir().mkdir(parents=True, exist_ok=True)
     (Path.home() / "Library/Logs/nwp500").mkdir(mode=0o700, parents=True, exist_ok=True)
     for name in AGENTS:
@@ -551,7 +615,7 @@ def start_mac_agents() -> None:
 
         def fill(value: object) -> object:
             if isinstance(value, str):
-                return value.replace("@HOME@", str(Path.home()))
+                return value.replace("@APP@", str(mac_app())).replace("@HOME@", str(Path.home()))
             if isinstance(value, list):
                 return [fill(item) for item in value]
             return value
@@ -586,14 +650,32 @@ def check_mac_page(port: int) -> None:
 
 
 def run_setup(args: object) -> int:
+    from nwp500_monitor import timezones
+
     try:
         require_rights()
+        wanted = getattr(args, "timezone", None)
+        if wanted is not None:
+            try:
+                wanted = timezones.parse(wanted)
+            except ValueError as error:
+                raise SetupError(str(error)) from None
         config_dir().mkdir(mode=0o755 if not MACOS else 0o700, parents=True, exist_ok=True)
+        if MACOS:
+            create_mac_config()
+        # The login test loads the settings, so a bad zone has to be replaced first.
+        repair = not timezones.valid(configured_timezone()) and (wanted is not None or can_ask(args))
+        if repair:
+            set_up_timezone(args, wanted)
         set_up_login(args, reuse=True)
+        if not repair:
+            set_up_timezone(args, wanted)
         port = load_config().port
         if MACOS:
             start_mac_agents()
             check_mac_page(port)
+            if from_homebrew() and remove_script_install():
+                say("Removed the program install.sh had installed; login, settings and readings stay.")
         else:
             start_linux_services()
             set_up_apache(args, port)
@@ -653,16 +735,15 @@ def uninstall_mac(purge: bool) -> None:
         run("launchctl", "bootout", f"{domain()}/{label}")
         remove(agent_dir() / f"{label}.plist")
     base = mac_base()
-    link = Path.home() / ".local/bin/nwp500"
-    if link.is_symlink() and Path(os.readlink(link)).parent == base / "app":
-        link.unlink()
+    remove_script_install()
     say("Removed." if purge else f"Removed. Settings, login and data are still in {base}")
     if purge:
         remove(Path.home() / "Library/Logs/nwp500")
         remove(base)
     else:
-        remove(base / "app")
         remove(base / "env")  # last: this program runs from it
+    if from_homebrew():
+        say("Now remove the program: brew uninstall nwp500-monitor")
 
 
 def note_selinux_setting() -> None:

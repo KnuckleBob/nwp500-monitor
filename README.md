@@ -52,7 +52,19 @@ It asks for your Navien login and starts everything. Then read [Install on Red H
 
 ## Quick start on a Mac
 
-Copy this project folder to the Mac, open Terminal in it, and run this **without** `sudo`:
+With [Homebrew](https://brew.sh), open Terminal and run these **without** `sudo`:
+
+```bash
+brew install KnuckleBob/tap/nwp500-monitor
+```
+
+```bash
+nwp500 setup
+```
+
+Typing the full name tells Homebrew to trust this one formula, not everything in that collection.
+
+Without Homebrew, copy this project folder to the Mac, open Terminal in it, and run:
 
 ```bash
 ./install.sh
@@ -76,6 +88,7 @@ Tested:
 
 - Automated tests of the collector, database, clean-up, import, commands and web service. They use a stand-in for Navien.
 - Install, upgrade and removal in Red Hat 9 and 10 containers on x86_64, also with a stand-in for Navien.
+- Install, upgrade and removal with Homebrew on an Intel Mac with macOS 26, including the background jobs and the switch from `install.sh`. This also used a stand-in for Navien.
 
 Not tested yet:
 
@@ -84,7 +97,6 @@ Not tested yet:
 - macOS 27.
 - A server with SELinux enforcing.
 - Red Hat on aarch64.
-- A complete install on a Mac with the background jobs running. The project's tests do not cover it.
 
 Watch the first day closely. `nwp500 status` tells you whether readings are arriving.
 

@@ -7,7 +7,7 @@
     <key>ProgramArguments</key>
     <array>
         <string>/bin/sh</string>
-        <string>@HOME@/Library/Application Support/nwp500/app/run.sh</string>
+        <string>@APP@/run.sh</string>
         <string>collector</string>
         <string>collect</string>
     </array>

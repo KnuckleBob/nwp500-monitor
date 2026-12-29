@@ -49,6 +49,19 @@ env_current() {
     esac
 }
 
+# The environment can outlive the way the program was installed (install.sh or
+# Homebrew), and then still point at the old program folder.
+repoint_env() {
+    for pth in "$NWP500_ENV"/venv/lib/python*/site-packages/nwp500_monitor.pth; do
+        [ -f "$pth" ] || continue
+        old=
+        IFS= read -r old <"$pth"
+        [ "$old" = "$NWP500_APP/src" ] && continue
+        printf '%s\n' "$NWP500_APP/src" >"$pth.$$" && mv -f "$pth.$$" "$pth" ||
+            say "could not update $pth"
+    done
+}
+
 python_ok() {
     [ -x "$1" ] &&
         "$1" -I -c 'import sys, venv, ensurepip; sys.exit(sys.version_info[:2] != (3, 14))' >/dev/null 2>&1

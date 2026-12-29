@@ -22,7 +22,19 @@ sudo ./install.sh
 
 Answer yes to keep the saved login. If you changed the Apache file, yours is kept and the new one is saved as `nwp500.conf.new`.
 
-**Mac.** In the new project folder:
+**Homebrew on a Mac.**
+
+```bash
+brew update
+```
+
+```bash
+brew upgrade nwp500-monitor
+```
+
+The background jobs restart by themselves within a minute or two. Run `nwp500 setup` again only if the release notes say so.
+
+**Script install on a Mac.** In the new project folder:
 
 ```bash
 ./install.sh
@@ -169,6 +181,32 @@ Or, to delete the data and logs too:
 ```bash
 nwp500 uninstall --purge
 ```
+
+With `install.sh`, that is all.
+
+With Homebrew, then remove the program. Do this **second**, because `nwp500 uninstall` is what stops the background jobs:
+
+```bash
+brew uninstall nwp500-monitor
+```
+
+To go from Homebrew back to `install.sh`, do both steps without `--purge`, then run `./install.sh`.
+
+#### If you ran brew uninstall first
+
+The background jobs are still set up, but their program is gone. Stop them:
+
+```bash
+for n in collector web prune; do launchctl bootout "gui/$(id -u)/com.nwp500.$n"; done
+```
+
+Delete their three files:
+
+```bash
+for n in collector web prune; do rm -f "$HOME/Library/LaunchAgents/com.nwp500.$n.plist"; done
+```
+
+Your readings, login and settings stay in `~/Library/Application Support/nwp500/`. The Python files in its `env` folder can be deleted.
 
 ### Things you added yourself
 

@@ -54,7 +54,7 @@ sudo dnf install rpm-build systemd-rpm-macros
 packaging/build-rpm.sh
 ```
 
-The package appears in the `dist` folder, named like `nwp500-monitor-0.6.0-1.noarch.rpm`.
+The package appears in the `dist` folder, named like `nwp500-monitor-0.7.0-1.noarch.rpm`.
 
 On a computer with Docker you can build it in a Red Hat container instead:
 
@@ -67,7 +67,7 @@ The script runs the `docker` command. With Podman you would need something that 
 ### Install it
 
 ```bash
-sudo dnf install ./dist/nwp500-monitor-0.6.0-1.noarch.rpm
+sudo dnf install ./dist/nwp500-monitor-0.7.0-1.noarch.rpm
 ```
 
 ```bash
@@ -89,8 +89,10 @@ sudo dnf mark install httpd
 1. Builds a private Python environment in `/opt/nwp500`. It uses `python3.14` from `dnf` if your release has it. Otherwise it downloads a private copy. The system Python is not changed.
 2. Asks for your Navien email and password. The password is not shown as you type.
 3. Signs in to check them, and reads one status from the heater. If you have several heaters, it asks which one to record.
-4. Saves the login and starts the services.
-5. Asks before starting Apache if it is not running, then checks that the page answers.
+4. Saves the login.
+5. Asks for your [time zone](configure.md#the-settings-file). Scroll the list or type a city name, then press Enter.
+6. Starts the services.
+7. Asks before starting Apache if it is not running, then checks that the page answers.
 
 If Navien rejects the password twice, setup stops so that your account is not locked. It is safe to run setup again:
 

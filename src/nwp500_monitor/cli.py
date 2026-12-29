@@ -46,6 +46,9 @@ def _parser() -> argparse.ArgumentParser:
         p = add(name, text)
         p.add_argument("--yes", action="store_true", help="accept the default answers")
         p.add_argument("--login-file", metavar="FILE", help="read email and password from a TOML file")
+        if name == "setup":
+            p.add_argument("--timezone", metavar="NAME",
+                           help='such as America/Chicago; "system" for the same as this computer')
     p = add("uninstall", "Remove the services.")
     p.add_argument("--purge", action="store_true", help="also delete the data and login")
     p.add_argument("--yes", action="store_true", help="accept the default answers")

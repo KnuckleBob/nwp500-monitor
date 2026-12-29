@@ -68,6 +68,8 @@ launchctl kickstart -k "gui/$(id -u)/com.nwp500.collector"
 
 If the service will not start and the log mentions a setting, fix that line in [the settings file](configure.md#the-settings-file). If it says Python or a library is missing, run setup again while online.
 
+On a Mac, if the jobs stopped working after `brew uninstall`, see [If you ran brew uninstall first](upgrade-and-remove.md#if-you-ran-brew-uninstall-first).
+
 ## Login rejected
 
 The collector stops trying, so that Navien does not lock your account. Check that the password works in Navien's own app, then on Red Hat:
@@ -175,7 +177,7 @@ On a Mac, a file ending `.log.1` holds older lines, and `.err` files hold errors
 Include:
 
 - your system and version (`cat /etc/redhat-release`, or `sw_vers`) and processor (`uname -m`)
-- how you installed: script or RPM
+- how you installed: script, RPM or Homebrew
 - the program version (`nwp500 --version`)
 - the output of `nwp500 status`
 - the last 30 to 50 log lines

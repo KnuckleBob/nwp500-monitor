@@ -5,7 +5,9 @@ set -u
 
 os=$(uname -s)
 if [ "$os" = Darwin ]; then
-    NWP500_APP="$HOME/Library/Application Support/nwp500/app"
+    # Homebrew's command and run.sh say where the program is.
+    mac_app="$HOME/Library/Application Support/nwp500/app"
+    NWP500_APP=${NWP500_APP:-$mac_app}
     NWP500_ENV="$HOME/Library/Application Support/nwp500/env"
 else
     NWP500_APP=/usr/lib/nwp500
@@ -16,6 +18,14 @@ fi
 . "$NWP500_APP/env.sh"
 
 command=${1-}
+
+# Answered here, so that it needs no environment and no network.
+if [ "$command" = --version ]; then
+    version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' "$NWP500_APP/src/nwp500_monitor/__init__.py")
+    printf 'nwp500-monitor %s\n' "$version"
+    exit 0
+fi
+
 root_needed=0
 if [ "$os" = Linux ] && [ "$(id -u)" -ne 0 ]; then
     root_needed=1
@@ -30,8 +40,18 @@ fi
 if ! env_current; then
     if [ "$command" = uninstall ] && ! env_usable; then
         say "setup never finished, so no services are running."
-        say "Remove the program with 'dnf remove nwp500-monitor' or 'install.sh --uninstall'."
+        if [ "$os" = Linux ]; then
+            say "Remove the program with 'dnf remove nwp500-monitor' or 'install.sh --uninstall'."
+        elif [ "$NWP500_APP" = "$mac_app" ]; then
+            say "Remove the program with 'install.sh --uninstall'."
+        else
+            say "Remove the program with 'brew uninstall nwp500-monitor'."
+        fi
         exit 0
+    fi
+    # It will hold the login and readings; install.sh may not have made it.
+    if [ "$os" = Darwin ]; then
+        mkdir -p "${NWP500_ENV%/env}" && chmod 700 "${NWP500_ENV%/env}" || exit 1
     fi
     if [ "$root_needed" -eq 0 ]; then
         allow_dnf=0
@@ -45,6 +65,8 @@ if ! env_current; then
         exit 1
     fi
 fi
+
+[ "$os" = Darwin ] && repoint_env
 
 python="$NWP500_ENV/venv/bin/python"
 export NWP500_APP NWP500_ENV

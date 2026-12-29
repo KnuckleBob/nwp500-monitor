@@ -69,6 +69,13 @@ fi
 os=$(uname -s)
 if [ "$os" = Darwin ]; then
     [ "$(id -u)" -ne 0 ] || die "on macOS run this as yourself, without sudo"
+    # Two copies would share the background jobs and the data.
+    for brewed in ${NWP500_BREW_DIRS:-/opt/homebrew/opt/nwp500-monitor /usr/local/opt/nwp500-monitor}; do
+        [ -e "$brewed" ] || continue
+        remedy="'nwp500 uninstall', then 'brew uninstall nwp500-monitor'"
+        [ "$uninstall" -eq 0 ] || die "nwp500-monitor is installed with Homebrew. Remove it with $remedy."
+        die "nwp500-monitor is installed with Homebrew. Upgrade with 'brew upgrade nwp500-monitor', or first remove it with $remedy."
+    done
     base="$HOME/Library/Application Support/nwp500"
     app="$base/app"
     envdir="$base/env"

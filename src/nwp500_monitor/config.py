@@ -54,8 +54,9 @@ def _dirs() -> tuple[Path, Path]:
             Path(os.environ.get("NWP500_STATE_DIR") or state))
 
 
-def system_timezone() -> str:
-    candidates = [os.environ.get("TZ", "").lstrip(":")]
+def system_timezone(use_tz: bool = True) -> str:
+    """The computer's zone. use_tz=False skips TZ, which the services do not get from a shell."""
+    candidates = [os.environ.get("TZ", "").lstrip(":")] if use_tz else []
     try:
         candidates.append(os.path.realpath("/etc/localtime").partition("zoneinfo/")[2])
     except OSError:

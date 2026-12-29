@@ -1,12 +1,16 @@
 #!/bin/sh
 # macOS only: what launchd starts. Keeps the log small and, when the program
 # exits 78 (Navien rejected the login, or a setting is wrong), waits until the
-# login or the settings change instead of retrying.
+# login or the settings change instead of retrying. After an upgrade it exits,
+# so that launchd starts the new program.
 # Usage: run.sh NAME COMMAND
 set -u
 name=$1
 command=$2
-app="$HOME/Library/Application Support/nwp500/app"
+# Links are not resolved: Homebrew's "opt" link moves on to each new version.
+app=$(dirname -- "$0")
+case $app in /*) ;; *) app="$PWD/$app" ;; esac
+export NWP500_APP="$app"
 data="$HOME/Library/Application Support/nwp500"
 logs="$HOME/Library/Logs/nwp500"
 log="$logs/$name.log"
@@ -25,6 +29,21 @@ rotate() {
 
 # Changes when the login or the settings do.
 signature() { cat "$data/credentials.toml" "$data/config.toml" 2>/dev/null | cksum; }
+
+real_app() { (cd -P "$app" 2>/dev/null && pwd -P); }
+
+# True when another program folder is in place. While it is missing or
+# incomplete (brew is replacing the link), nothing has changed yet.
+updated() {
+    now=$(real_app) && [ -x "$app/nwp500" ] && [ "$now" != "$installed" ]
+}
+
+installed=$(real_app)
+# Only the jobs launchd keeps alive; the clean-up runs once and ends.
+case $command in
+    collect | serve) watch=1 ;;
+    *) watch=0 ;;
+esac
 
 child=
 rotator=
@@ -46,6 +65,11 @@ rotate
         sleeper=$!
         wait "$sleeper"
         rotate
+        if [ "$watch" -eq 1 ] && updated; then
+            echo "The program was updated; restarting." >>"$log"
+            kill -TERM $$ # "stop" also ends the child
+            exit 0
+        fi
     done
 ) </dev/null >/dev/null 2>&1 &
 rotator=$!

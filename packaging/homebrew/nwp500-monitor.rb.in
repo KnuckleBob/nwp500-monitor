@@ -1,0 +1,44 @@
+class Nwp500Monitor < Formula
+  desc "Log a Navien NWP500 water heater and view its charts in a web browser"
+  homepage "https://github.com/KnuckleBob/nwp500-monitor"
+  url "@URL@"
+  sha256 "@SHA256@"
+  license "MIT"
+
+  depends_on macos: :tahoe
+
+  def install
+    # Only files. "nwp500 setup" builds the Python environment and the jobs.
+    libexec.install "packaging/requirements.lock", "packaging/sh/env.sh", "packaging/sh/nwp500",
+                    "packaging/sh/run.sh", "packaging/launchd", "packaging/config-macos.toml"
+    (libexec/"src").install "src/nwp500_monitor"
+    chmod 0755, [libexec/"nwp500", libexec/"run.sh"]
+
+    # The opt path stays the same across upgrades, so the jobs keep working.
+    (bin/"nwp500").write_env_script opt_libexec/"nwp500", NWP500_APP: opt_libexec
+
+    # The guides are installed side by side, so links into and out of docs/ change.
+    ["README.md", *Dir["docs/*.md"]].each do |file|
+      text = File.read(file).gsub("](docs/", "](").gsub("](../README.md", "](README.md")
+      (doc/File.basename(file)).write text
+    end
+    doc.install "LICENSE", "THIRD-PARTY-NOTICES.md"
+  end
+
+  def caveats
+    <<~EOS
+      To finish, run:
+        nwp500 setup
+
+      After an upgrade the background jobs restart by themselves,
+      within about a minute or two.
+
+      Before "brew uninstall nwp500-monitor", run:
+        nwp500 uninstall
+    EOS
+  end
+
+  test do
+    assert_match "nwp500-monitor #{version}", shell_output("#{bin}/nwp500 --version")
+  end
+end

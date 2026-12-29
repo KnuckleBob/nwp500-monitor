@@ -1,10 +1,38 @@
 # Install on macOS
 
-For macOS 26 (Intel or Apple silicon) and macOS 27 (Apple silicon). You do not need Apache, Homebrew or an administrator password.
+For macOS 26 (Intel or Apple silicon) and macOS 27 (Apple silicon). You do not need Apache. Homebrew is optional. This program needs no administrator password.
 
 A complete Mac install has not been tested on Apple silicon or macOS 27. See [What has been tested](../README.md#what-has-been-tested).
 
 ## Install
+
+Choose one way. Do not use both at once.
+
+### With Homebrew
+
+You need [Homebrew](https://brew.sh). Run these **without** `sudo`:
+
+```bash
+brew install KnuckleBob/tap/nwp500-monitor
+```
+
+```bash
+nwp500 setup
+```
+
+Typing the full name tells Homebrew to trust this one formula, not everything in that collection.
+
+Homebrew only copies the program's files. `nwp500 setup` does the rest, as described under [What setup does](#what-setup-does).
+
+If you used `install.sh` before, run Homebrew's command by its full path the first time:
+
+```bash
+"$(brew --prefix)/bin/nwp500" setup
+```
+
+Setup then removes the old copy of the program. Your login, settings and readings stay.
+
+### With install.sh
 
 Copy the project folder to the Mac. Open Terminal, go into the folder, and run this **without** `sudo`:
 
@@ -12,12 +40,17 @@ Copy the project folder to the Mac. Open Terminal, go into the folder, and run t
 ./install.sh
 ```
 
-The script copies the program into your user account and runs setup. Setup:
+The script copies the program into your user account and runs setup.
+
+## What setup does
+
+Setup:
 
 1. Downloads Python 3.14 and the libraries into a private folder. Your Mac's Python is not changed.
 2. Asks for your Navien email and password. The password is not shown as you type.
 3. Checks the login and reads one status from the heater.
-4. Starts three background jobs: the collector, the web page and a daily clean-up.
+4. Asks for your [time zone](configure.md#the-settings-file). Scroll the list or type a city name, then press Enter.
+5. Starts three background jobs: the collector, the web page and a daily clean-up.
 
 It needs to reach `github.com`, `pypi.org`, `files.pythonhosted.org` and Navien.
 
@@ -25,7 +58,9 @@ When it finishes, open `http://localhost:8009/`.
 
 ## Use the nwp500 command
 
-The command is installed at `~/.local/bin/nwp500`. You can always type the full path:
+With Homebrew, just type `nwp500`.
+
+With `install.sh`, the command is installed at `~/.local/bin/nwp500`. You can always type the full path:
 
 ```bash
 ~/.local/bin/nwp500 status
@@ -81,4 +116,6 @@ Other devices can then use `http://NAME.local:8009/`, with your name in place of
 
 ## Where the guides are after install
 
-`~/Library/Application Support/nwp500/app/docs/`
+With Homebrew: `$(brew --prefix)/opt/nwp500-monitor/share/doc/nwp500-monitor/`
+
+With `install.sh`: `~/Library/Application Support/nwp500/app/docs/`
