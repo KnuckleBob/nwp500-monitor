@@ -1,0 +1,17 @@
+# nwp500-monitor settings. Remove the "#" to change one, then restart:
+#   launchctl kickstart -k gui/$(id -u)/com.nwp500.collector
+#   launchctl kickstart -k gui/$(id -u)/com.nwp500.web
+
+# Days of readings to keep; 0 keeps everything.
+#retention_days = 365
+# Seconds between readings (15 or more).
+#poll_seconds = 30
+# Time zone for the days on the page, for example "America/Los_Angeles".
+#timezone = ""
+# Which heater; "nwp500 setup" fills this in when there are several.
+#device = ""
+# The web page. 127.0.0.1 means only this Mac can open it. To open it to your
+# network set listen = "0.0.0.0": anyone who can reach this Mac can then see the
+# page, with no password.
+#listen = "127.0.0.1"
+#port = 8009

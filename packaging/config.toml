@@ -1,0 +1,17 @@
+# nwp500-monitor settings. Remove the "#" to change one, then restart:
+#   sudo systemctl restart nwp500-collector nwp500-web
+
+# Days of readings to keep; 0 keeps everything.
+#retention_days = 365
+# Seconds between readings (15 to 240).
+#poll_seconds = 30
+# Time zone for the days on the page, for example "America/Los_Angeles".
+#timezone = ""
+# Which heater; "nwp500 setup" fills this in when there are several.
+#device = ""
+# The web service. Keep it on 127.0.0.1 behind Apache: it only accepts
+# connections from this computer (nwp500-web.service denies all others), so
+# changing "listen" does not let other computers in. They use Apache, at
+# /nwp500/; see /usr/share/doc/nwp500-monitor/access-control.md.
+#listen = "127.0.0.1"
+#port = 8009

@@ -1,0 +1,483 @@
+// Drawing, controls and refreshing. The calculations are in calc.js, long date ranges in long.js.
+'use strict';
+const $=i=>document.getElementById(i);
+const LONG=window.WH_LONG||60; // ranges of more days than this draw from 5-minute averages
+const lsGet=()=>{try{return JSON.parse(localStorage.getItem('wh-set'))||{}}catch{return{}}},save=()=>{try{localStorage.setItem('wh-set',JSON.stringify(S))}catch{}};
+let AGE=null,auto=false,turn=0;
+let LIST=null; // the logged dates, oldest first
+let N=null;    // what Now and the Settings preview show: {data,sc}, from the newest NOW_DAYS logged days
+let tab=null,wantH=false,hstale=false,drawnW=0; // History is read only once it has been opened
+const NOW_DAYS=14; // the number History reads for one date, so both find the same hot water uses
+
+/* ---------- drawing ---------- */
+let PD=null; // the one day being drawn, or null for all selected dates
+// Pump hours as [from, to, share of the days that have them].
+const pumps=()=>{if(!S.pon)return[];const ks=PD||Q.list.map(d=>d.k),c=new Uint16Array(1441);for(const k of ks){const w=new Date(k).getUTCDay(),on=new Uint8Array(1440);for(const r of S.runs){if(!r.a||!r.b||r.a===r.b)continue;const x=mins(r.a),y=mins(r.b);if(r.d.includes(w))on.fill(1,x,x<y?y:1440);if(x>y&&r.d.includes((w+6)%7))on.fill(1,0,y)}for(let i=0;i<1440;i++)c[i]+=on[i]}
+  const o=[];let a=0;for(let i=1;i<=1440;i++)if(i===1440||c[i]!==c[a]){if(c[a])o.push([a/60,i/60,c[a]/ks.length]);a=i}return o};
+const M={l:40,r:10,t:36,b:26};
+const narrow=()=>document.body.clientWidth<700;
+// A band above the plot: one block per stretch of the same mode, named where the name fits.
+const band=(a,X,top=4,tag='')=>{let s=tag?`<text x="0" y="${top+14.5}">${tag}</text>`:'',i=0;const n=a.length;if(D.nomode)return s;while(i<n){if(a[i]==null){i++;continue}let j=i;while(j<n&&a[j]===a[i])j++;const m=MODES[a[i]],x=X(i*24/n),w=X(j*24/n)-x;s+=`<rect x="${x}" y="${top}" width="${Math.max(1.5,w-1.5)}" height="20" fill="${m[1]}"/>`;if(w>m[0].length*6.8+8)s+=`<text x="${x+w/2}" y="${top+14.5}" text-anchor="middle" style="fill:${m[2]}">${m[0]}</text>`;i=j}return s};
+const dhwOn=()=>S.dhw&&!D.nodhw,PH=112,airOn=()=>S.air&&Q.a1>=Q.a0;
+const gridline=(y,w,label)=>`<line x1="${M.l}" x2="${w-M.r}" y1="${y}" y2="${y}" stroke="var(--line)"/><text x="${M.l-7}" y="${y+4}" text-anchor="end">${label}</text>`;
+const ground=(w,y,h)=>`<rect x="${M.l}" y="${y}" width="${Math.max(0,w-M.l-M.r)}" height="${h}" fill="var(--card)"/>`;
+// The hours that are labeled, and a faint line up through a panel at each, so the eye can follow them.
+const hourStep=w=>w<520?6:w<1000?3:1;
+const vlines=(X,y,h,w)=>{let s='';for(let v=hourStep(w);v<24;v+=hourStep(w))s+=`<line x1="${X(v)}" x2="${X(v)}" y1="${y}" y2="${y+h}" stroke="var(--line)"/>`;return s};
+// A panel under the temperatures, on the same time axis. It starts at H and is PH tall; 72 of that is the plot.
+const panel=(X,w,H,title)=>ground(w,H+28,72)+vlines(X,H+28,72,w)+`<text x="${M.l}" y="${H+18}" style="fill:var(--ink)">${title}</text>`;
+// Ambient air temperature, in a panel of its own because it sits far below the tank temperatures.
+const air=(p,F,w,H)=>{const c=S.unit==='C',a0=temp(Q.a0),a1=temp(Q.a1),lo=c?Math.min(0,Math.floor(a0/5)*5):Math.min(40,Math.floor(a0/10)*10),hi=c?lo+Math.max(1,Math.ceil((a1-lo)/10))*10:Math.max(lo+20,Math.ceil(a1/10)*10),y=v=>H+100-(v-lo)/(hi-lo)*72;
+  let s=panel(F.X,w,H,'Ambient air temperature');for(const v of[lo,(lo+hi)/2,hi])s+=gridline(y(v),w,Math.round(v)+'°');return s+`<line x1="${M.l}" x2="${w-M.r}" y1="${y(temp(AIR))}" y2="${y(temp(AIR))}" stroke="var(--cold)" stroke-dasharray="5 4"/><path d="${path(p,F.X,v=>y(temp(v)))}" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linejoin="round"/>`};
+const pct=(p,F,w,H)=>{const y=v=>H+100-v*.72;let s=panel(F.X,w,H,'Domestic hot water (DHW) %');for(const v of[0,50,100])s+=gridline(y(v),w,v+'%');
+  let run=[];const area=()=>{if(run.length>1)s+=`<path d="M${F.X(run[0][0])} ${y(0)}${run.map(([h,v])=>`L${F.X(h).toFixed(1)} ${y(v).toFixed(1)}`).join('')}L${F.X(run.at(-1)[0])} ${y(0)}Z" fill="var(--ink)" fill-opacity=".12"/>`;run=[]};for(const q of p)q[1]==null?area():run.push(q);area();return s+`<path d="${path(p,F.X,y)}" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linejoin="round"/>`};
+// Average kW (or total kWh) in each 10 minutes of the day: [heat pump alone, while the heating element ran], null where not logged.
+const tenMin=sum=>Q.hh.map((h,i)=>h>.01?(sum?[Q.ha[i],Q.hb[i]]:[Q.ha[i]/h,Q.hb[i]/h]):null);
+const bars=(A,F,Y,mx)=>{const[bw,gap]=slots(F);let s='';A.forEach((a,i)=>{if(!a)return;const x=F.X(i/6)+gap/2,W=bw-gap,y1=Y(a[0]),y2=Y(a[0]+a[1]);s+=`<rect x="${x}" y="${y1}" width="${W}" height="${Y(0)-y1}" fill="var(--cold)"/>`;if(a[1]>mx*.001)s+=`<rect x="${x}" y="${y2}" width="${W}" height="${Math.max(1,y1-y2-1)}" fill="url(#hatch)"/>`});return s};
+const elec=(A,F,w,H)=>{const mx=Math.max(.5,...A.map(a=>a?a[0]+a[1]:0)),st=[.25,.5,1,2,3,5,10,20,50].find(v=>mx/v<=2)||100,top=Math.ceil(mx/st)*st,y=v=>H+100-v/top*72;let s=panel(F.X,w,H,'Electricity, kW');for(let v=0;v<=top;v+=st)s+=gridline(y(v),w,+v.toFixed(2));return s+bars(A,F,y,mx)};
+const modeKey=(plans=[])=>D.nomode?'':Q.mh.map((h,i)=>h>0||plans.some(p=>p.includes(i))?`<span><i class="box" data-bg="${i}"></i>${MODES[i][0]}</span>`:'').join('');
+// The page's security policy refuses style attributes written into markup, so colors are set from script.
+const paint=root=>{for(const e of root.querySelectorAll('[data-bg]'))e.style.background=MODES[e.dataset.bg][1];for(const e of root.querySelectorAll('[data-style]'))e.style.cssText=e.dataset.style};
+const markup=(e,s)=>{e.innerHTML=s.replace(/ style="/g,' data-style="');paint(e)};
+// unit '°' is a temperature: lo, hi and step are in °F, and the gridlines fall on round numbers of the chosen unit.
+function frame(w,H,lo,hi,step,unit,labels=true){const X=h=>M.l+h/24*(w-M.l-M.r),Y=v=>H-M.b-(v-lo)/(hi-lo)*(H-M.t-M.b);let s=ground(w,M.t,H-M.t-M.b);
+  for(const[a,b,v]of unit==='°'?pumps():[])s+=`<rect x="${X(a)}" y="${M.t}" width="${X(b)-X(a)}" height="${H-M.t-M.b}" fill="var(--shade)" fill-opacity="${(.25+.75*v).toFixed(2)}"/>`;
+  const t=unit==='°',st=t&&S.unit==='C'?step/2:step,top=t?temp(hi):hi;
+  for(let v=Math.ceil((t?temp(lo):lo)/st)*st;v<=top+1e-9;v+=st)s+=gridline(Y(t?fromTemp(v):v),w,+v.toFixed(2)+unit);
+  return{X,Y,s:s+(labels?hours(X,H-7,w):'')}}
+const hours=(X,y,w)=>{let s='';for(let h=0;h<=24;h+=hourStep(w))s+=`<text x="${X(h)}" y="${y}" text-anchor="${h===24?'end':h?'middle':'start'}">${hr(h)}</text>`;return s};
+const path=(p,X,Y)=>{let s='',o=false;for(const[h,v]of p){if(v==null){o=false;continue}s+=(o?'L':'M')+X(h).toFixed(1)+' '+Y(v).toFixed(1);o=true}return s};
+const put=(e,w,H,s)=>{e.setAttribute('viewBox',`0 0 ${w} ${H}`);e.style.height=H+'px';markup(e,s)};
+const thr=(F,w)=>`<line x1="${M.l}" x2="${w-M.r}" y1="${F.Y(S.thr)}" y2="${F.Y(S.thr)}" stroke="var(--mut)" stroke-dasharray="5 4"/>`;
+const ln=(p,F,c,x='')=>`<path d="${path(p,F.X,F.Y)}" fill="none" stroke="var(--${c})" stroke-width="2" stroke-linejoin="round" ${x}/>`;
+// Names at the ends of the temperature lines, kept apart from each other. A day still in progress is named where its lines stop.
+function ends(F,w,top,bottom){if(M.r<40)return'';const last=p=>p.findLast(v=>v[1]!=null);
+  const L=[['Top',last(top),'var(--hot)'],[`${+temp(S.thr).toFixed(1)}°`,[24,S.thr],'var(--mut)'],['Bottom',last(bottom),'var(--cold)']].filter(v=>v[1]).map(([t,[h,v],c])=>({t,c,x:F.X(h>23?24:h)+6,y:F.Y(v)+4})).sort((a,b)=>a.y-b.y);
+  for(let i=1;i<L.length;i++)L[i].y=Math.max(L[i].y,L[i-1].y+14);
+  return L.map(o=>`<text x="${o.x}" y="${o.y}" style="fill:${o.c};font-weight:600">${o.t}</text>`).join('')}
+const tip=$('tip'),show=(s,x,y)=>{tip.textContent=s;tip.hidden=false;const W=document.documentElement.clientWidth;tip.style.left=Math.max(6,Math.min(W-tip.offsetWidth-6,x+14))+'px';tip.style.top=Math.max(6,y+tip.offsetHeight+20>innerHeight?y-tip.offsetHeight-12:y+16)+'px'},hide=()=>{if(tip.hidden)return;tip.hidden=true;document.querySelectorAll('.x').forEach(e=>e.remove())};
+// One reader for every time-of-day chart: pointer or arrow keys choose an hour, say() gives the text.
+function hover(e,scale,H,n,say){const mt=M.t,mb=M.b,x0=scale(0),x1=scale(24),X=h=>x0+h/24*(x1-x0); // this chart's own margins, for the pointer later
+  let at=n/2|0;const go=(i,px,py)=>{hide();at=Math.max(0,Math.min(n-1,i));const h=(at+.5)*24/n,s=say(at,h);if(!s)return;const b=e.getBoundingClientRect(),c=document.createElementNS('http://www.w3.org/2000/svg','line');for(const[k,v]of Object.entries({class:'x',x1:X(h),x2:X(h),y1:mt,y2:H-mb,stroke:'var(--ink)','pointer-events':'none'}))c.setAttribute(k,v);e.append(c);show(s,px??b.left+X(h),py??b.top+40)};
+  e.onpointermove=e.onpointerdown=v=>{const x=v.clientX-e.getBoundingClientRect().left;go(Math.floor((x-X(0))/(X(24)-X(0))*n),v.clientX,v.clientY)};e.onpointerleave=v=>{if(v.pointerType!=='touch')hide()};e.onblur=hide;
+  e.onkeydown=v=>{const d={ArrowLeft:-1,ArrowRight:1}[v.key];if(d){v.preventDefault();go(at+d)}if(v.key==='Escape')hide()}}
+const range=()=>{let lo=S.thr,hi=S.thr;for(const d of Q.list)for(let i=d.i0;i<=d.i1;i++){if(D.l[i]<lo)lo=D.l[i];if(D.u[i]<lo)lo=D.u[i];if(D.u[i]>hi)hi=D.u[i];if(D.l[i]>hi)hi=D.l[i]}return[Math.floor(lo/10)*10-6,Math.ceil(hi/10)*10]};
+const mixColor=c=>{const p=c==null?0:Math.max(0,Math.min(1,(c-S.thr+SPAN)/(2*SPAN)))*100;return p<50?`color-mix(in oklab,var(--hm) ${(p*2).toFixed(0)}%,var(--h0))`:`color-mix(in oklab,var(--h1) ${(p*2-100).toFixed(0)}%,var(--hm))`};
+function heat(){const e=$('heat'),w=e.clientWidth,n=Q.list.length,nb=n>90||w<520?24:48,rh=n>60?12:n>25?20:30,L=w<520?78:96,H=n*rh+26,X=h=>L+h/24*(w-L-4);
+  const cells=Q.list.map(d=>{const s=Array(nb).fill(0),c=Array(nb).fill(0);for(let i=d.i0;i<=d.i1;i++){const b=(D.t[i]-d.k)/DAY*nb|0;s[b]+=D.u[i];c[b]++}return s.map((v,i)=>c[i]?v/c[i]:null)});
+  // The tank's scale, so a color means the same temperature everywhere and on every date range.
+  $('r0').textContent=`${Math.round(temp(S.thr-SPAN))}${deg()} or colder`;$('r1').textContent=`${Math.round(temp(S.thr+SPAN))}${deg()} or hotter`;
+  let s='';const cw=X(24/nb)-X(0),every=rh<15?Math.ceil(16/rh):1;
+  cells.forEach((r,y)=>{if(y%every===0)s+=`<text x="0" y="${y*rh+rh/2+4}">${nice(Q.list[y].k)}</text>`;r.forEach((c,i)=>{s+=`<rect x="${X(i*24/nb).toFixed(1)}" y="${y*rh}" width="${(cw-1).toFixed(1)}" height="${rh-2}" ${c==null?'fill="none" stroke="var(--line)"':`style="fill:${mixColor(c)}"`}/>`})});
+  put(e,w,H,s+hours(X,H-7,w));e.style.cursor='pointer';
+  const hit=v=>{const b=e.getBoundingClientRect(),y=Math.floor((v.clientY-b.top)/rh),i=Math.floor((v.clientX-b.left-L)/cw);return y>=0&&y<n&&i<nb?[y,i]:null};
+  e.onpointermove=v=>{const p=hit(v);if(!p||p[1]<0)return hide();const c=cells[p[0]][p[1]];show(`${c==null?'Not logged':f1(temp(c))+deg()+' average at top'}\n${nice(Q.list[p[0]].k)}, ${clock(p[1]*24/nb)}`,v.clientX,v.clientY)};e.onpointerleave=hide;e.onclick=v=>{const p=hit(v);if(p)open(Q.list[p[0]].k)}}
+// Temperatures and domestic hot water % as one stack, with the hour labels under the last of them.
+function typical(){M.t=36;M.r=narrow()?10:58;const pd=dhwOn();M.b=pd?8:26;
+  const e=$('typ'),w=e.clientWidth,H=Math.round(Math.max(346,Math.min(560,w*.28)))-26+M.b,[lo,hi]=range(),F=frame(w,H,lo,hi,10,'°',!pd),P=a=>{const o=[];let k=-1;a.forEach((v,i)=>{if(v==null)return;if(k>=0&&i-k>5)o.push([0,null]);o.push([(i+.5)/60,v]);k=i});return o};
+  const U=P(Q.u),L=P(Q.l),total=pd?H+PH+12:H;put(e,w,total,F.s+(pd?vlines(F.X,M.t,H-M.b-M.t,w):'')+band(Q.v,F.X)+thr(F,w)+ln(P(Q.c),F,'hot','stroke-dasharray="2 4" stroke-opacity=".8"')+ln(L,F,'cold')+ln(U,F,'hot')+ends(F,w,U,L)+(pd?pct(P(Q.g),F,w,H)+hours(F.X,total-6,w):''));
+  hover(e,F.X,pd?H+PH-12+M.b:H,1440,m=>{const i=[m,m-1,m+1,m-2,m+2].find(k=>Q.u[k]!=null)??m,t=v=>f1(temp(v))+deg();return Q.u[i]==null?`Not logged\n${clock(m/60)}`:`${clock(m/60)}\nTop ${t(Q.u[i])}\nBottom ${t(Q.l[i])}${dhwOn()&&Q.g[i]!=null?`\nDomestic hot water (DHW) ${Math.round(Q.g[i])}%`:''}${airOn()&&Q.a[i]!=null?`\nAmbient air ${t(Q.a[i])}`:''}\nColdest top ${t(Q.c[i])}${D.nomode?'':`\nUsual mode: ${MODES[Q.v[i]??0][0]}`}`});
+  M.r=10;M.b=26;const a=$('airt');a.style.display=airOn()?'':'none';if(airOn()){M.t=26;put(a,w,PH+24,air(P(Q.a),F,w,0)+hours(F.X,PH+17,w));hover(a,F.X,PH+14,1440,m=>{const i=[m,m-1,m+1,m-2,m+2].find(k=>Q.a[k]!=null);return i==null?`Not logged\n${clock(m/60)}`:`${clock(m/60)}\nAmbient air ${f1(temp(Q.a[i]))}${deg()}`})}}
+function power(){M.t=14;const sum=S.pw==='kwh',e=$('kwh'),w=e.clientWidth,H=Math.round(Math.max(280,Math.min(440,w*.22))),n=Q.list.length;
+  // Average kW: energy in a 10-minute slot divided by the time logged in it. Total kWh: the energy itself, added up over the selected dates.
+  const A=tenMin(sum),tot=A.map(a=>a?a[0]+a[1]:0),mx=Math.max(sum?.05:.5,...tot),st=[.01,.02,.05,.1,.2,.5,1,2,5,10,20,50].find(v=>mx/v<=6)||100,F=frame(w,H,0,mx*1.12,st,''),dp=v=>v.toFixed(mx<1?2:1);let s=F.s+bars(A,F,F.Y,mx);
+  // Label only the highest bar of each separate peak.
+  const done=[];[...tot.keys()].sort((p,q)=>tot[q]-tot[p]).forEach(i=>{if(done.length<3&&tot[i]>mx*.45&&done.every(k=>Math.abs(k-i)>12)){done.push(i);s+=`<text x="${F.X((i+.5)/6)}" y="${F.Y(tot[i])-5}" text-anchor="middle" style="fill:var(--ink)">${dp(tot[i])}</text>`}});
+  $('pn').textContent=(sum?`Electricity used in each 10 minutes of the day, added up over ${n===1?'the selected date':`the ${n} selected dates`}. All the bars together make ${f1(Q.hp+Q.el)} kWh.`:`Average power while logged, for each 10 minutes of the day${n===1?'':`, across the ${n} selected dates`}.`)+' The heat pump and the heating element are both included.';
+  document.querySelectorAll('#pw button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.p===(sum?'kwh':'kw')));
+  put(e,w,H,s);hover(e,F.X,H,144,i=>{if(!A[i])return`Not logged\n${clock(i/6)}`;const u=sum?'kWh':'kW',v=x=>x.toFixed(sum?3:2);return`${clock(i/6)}–${clock((i+1)/6)}\n${v(tot[i])} ${u} ${sum?'total':'average'}\nHeat pump alone ${v(A[i][0])}\nWhile heating element ran ${v(A[i][1])}`})}
+const span=ms=>{const m=Math.round(ms/6e4);return m<60?m+' min':`${m/60|0} h ${m%60} min`};
+const dates=()=>[Date.parse(S.from+'T00:00Z'),Date.parse(S.to+'T00:00Z')+DAY];
+const working='Still being worked out for this long range.';
+function stopTable(){if(D.pending){$('wk').textContent=working;$('wb').innerHTML='';return}
+  const[A,B]=dates(),x=D.stops.filter(o=>o.t>=A&&o.t<B),n={};for(const o of x)n[o.why]=(n[o.why]||0)+1;const v=y=>y===y?f1(temp(y)):'–';
+  $('wk').textContent=x.length?Object.entries(n).sort((p,q)=>q[1]-p[1]).map(([w,k])=>`${w}: ${k}`).join('. ')+(x.length>15?'. The latest 15 are listed.':'.'):'The heat pump did not stop in the selected dates.';
+  $('wb').innerHTML=x.slice(-15).reverse().map(o=>`<tr><td><button data-k="${Math.floor(o.t/DAY)*DAY}">${nice(o.t)}</button></td><td>${clock(o.t%DAY/36e5)}</td><td class="l">${esc(o.why)}</td><td>${o.ran==null?'Not known':span(o.ran)}</td><td>${v(o.u)}</td><td>${v(o.l)}</td><td>${v(o.set)}</td><td>${v(o.am)}</td></tr>`).join('')}
+// Bar width and gap for 144 ten-minute slots.
+const slots=F=>{const b=F.X(1/6)-F.X(0);return[b,b>4?1:b>2?.5:0]};
+const biggest=u=>[...u].sort((p,q)=>q.F-p.F).slice(0,25).sort((p,q)=>p.t0-q.t0);
+const lasted=o=>Math.round((o.t1-o.t0)/6e4);
+const useRow=o=>`<tr><td><button data-k="${Math.floor(o.t0/DAY)*DAY}">${nice(o.t0)}</button></td><td>${clock(o.t0%DAY/36e5)}</td><td>${clock(o.t1%DAY/36e5)}</td><td>${lasted(o)}</td><td>${sizeOf(o)}</td><td>${Math.round(delta(o.F))}</td><td>${o.d0===o.d0&&o.d1===o.d1?`${Math.round(o.d0-o.d1)} (${Math.round(o.d0)} to ${Math.round(o.d1)})`:'–'}</td><td>${sure[o.kind]}</td></tr>`;
+const found=u=>`${u.length} found. Oldest first.${u.length>25?` Showing the 25 largest of ${u.length}.`:''}`;
+function useByHour(){M.t=10;const[A,B]=dates(),x=D.uses.filter(o=>o.t0>=A&&o.t0<B),u=x.filter(isUse),a=Array(144).fill(0),c=Array(144).fill(0);
+  // Each 10-minute slot is divided by the time logged in it, so gaps in the log do not hide use. A long use is spread over the slots it covers.
+  for(const o of u)for(const[t,F]of o.p){const g=(t%DAY)/6e5|0;(o.kind==='use'?a:c)[g]+=F/Math.max(1/12,Q.hh[g])}const T=[...a,...c].reduce((p,q)=>p+q,0)||1,pa=a.map(v=>v/T*100),pc=c.map(v=>v/T*100),mx=Math.max(1,...pa.map((v,i)=>v+pc[i]));
+  const e=$('use'),w=e.clientWidth,H=Math.round(Math.max(180,Math.min(260,w*.14))),F=frame(w,H,0,mx*1.12,mx>20?10:mx>8?5:mx>3?2:1,'%'),[bw,gap]=slots(F);let s=F.s;
+  for(let i=0;i<144;i++){const X=F.X(i/6)+gap/2,W=bw-gap,y1=F.Y(pa[i]),y2=F.Y(pa[i]+pc[i]);if(pa[i])s+=`<rect x="${X}" y="${y1}" width="${W}" height="${F.Y(0)-y1}" fill="var(--cold)"/>`;if(pc[i])s+=`<rect x="${X}" y="${y2}" width="${W}" height="${Math.max(1,y1-y2-(pa[i]?1:0))}" fill="var(--mut)"/>`}
+  put(e,w,H,s);hover(e,F.X,H,144,i=>Q.hh[i]<.01?`Not logged\n${clock(i/6)}`:`${clock(i/6)}–${clock((i+1)/6)}\n${f1(pa[i]+pc[i])}% of estimated use\n${u.filter(o=>o.p.some(([t])=>((t%DAY)/6e5|0)===i)).length} found at this time`);
+  const kn=k=>x.filter(o=>o.kind===k).length,out=[[kn('pump'),'recirculation pump starts'],[kn('timer'),'drops that repeat at the same time most days'],[S.only?kn('maybe'):0,'less certain drops']].filter(v=>v[0]).map(v=>v.join(' '));
+  $('un').textContent=D.pending?working:`The heater does not measure flow, and small uses such as hand washing are missed. ${u.length} uses found in the selected dates.${out.length?` Left out: ${out.join(', ')}.`:''} You can tune this under Settings.`;
+  $('uo').textContent=D.pending?working:!u.length?'None found in the selected dates.':found(u);
+  $('ub').innerHTML=biggest(u).map(useRow).join('')}
+// Marks on a day chart: a tinted column with L, M or S for use, P for a pump start, T for a drop that repeats daily.
+const marks=(us,k,X,H)=>{let s='',last=-99;for(const o of us){if(o.kind==='maybe'&&S.only)continue;const a=X(Math.max(0,(o.t0-k)/36e5)),b=X(Math.min(24,(o.t1-k)/36e5)),w=Math.max(4,b-a),tm=o.kind==='timer'||o.kind==='pump',c=tm?'var(--mut)':'var(--cold)';
+    s+=`<rect x="${a}" y="${M.t}" width="${w}" height="${H-M.b-M.t}" fill="${c}" fill-opacity="${tm?.08:o.kind==='use'?.2:.11}"/><rect x="${a}" y="${M.t}" width="${w}" height="4" fill="${c}"/>`;if(a+w/2-last>11){s+=`<text x="${a+w/2}" y="${M.t+17}" text-anchor="middle" style="fill:var(--ink);font-weight:600">${o.kind==='pump'?'P':tm?'T':sizeOf(o)[0]}</text>`;last=a+w/2}}return s};
+// Room under each day's plot for three labeled rows: hot water, heating element, heat pump. A narrow screen gives the
+// middle label two lines.
+const lane=()=>narrow()?66:52;
+const dayH=w=>Math.round(Math.max(276,Math.min(460,w*.26)));
+// A day chart's heights: the temperatures with their rows, then with n panels under them and the hour labels.
+const mainH=(w,plan)=>dayH(w)-26+lane()+(plan?28:0),totalH=(H,n)=>H+(n?n*PH+12:18);
+const tall=()=>totalH(mainH($('days').clientWidth,SC&&!D.nomode),dhwOn()+airOn());
+// Draws one day from full readings. X is D itself, or for long ranges that day read on its own.
+// power adds a panel of that day's electricity, from Q, whose selection must be that date.
+function oneDay(e,d,R,X=D,power=false){const plan=SC&&!D.nomode?SC.day[new Date(d.k).getUTCDay()]:null,srv=!!plan&&SC.src==='srv';M.t=plan?64:36;M.b=lane();M.r=narrow()?10:58;PD=[d.k];const left=M.l;M.l=Math.max(left,narrow()?66:100); // room for the row names
+  const w=e.clientWidth,H=mainH(w,plan),F=frame(w,H,R[0]-2,R[1],R[1]-R[0]>50?20:10,'°',false),N=720,b=Array.from({length:N},()=>null);
+  for(let i=d.i0;i<=d.i1;i++){const k=(X.t[i]-d.k)/DAY*N|0,o=b[k]||(b[k]={u:0,l:0,g:0,a:0,n:0,w:0,f:0,s:0});o.u+=X.u[i];o.l+=X.l[i];o.g+=X.pc[i];o.a+=X.am[i];o.w+=X.w[i];o.n++;o.f|=X.f[i];if(X.f[i]&4)o.s++;o.m=X.m[i]}
+  const mo=b.map((o,i)=>(o||b[i-1]||b[i+1])?.m??null);
+  const line=g=>{const p=[];let last=-9;b.forEach((o,i)=>{if(!o)return;if(i-last>3)p.push([0,null]);const v=o[g]/o.n;p.push([(i+.5)/30,v===v?v:null]);last=i});return p};
+  const strip=(bit,c,y)=>{let s='',a=-1;for(let i=0;i<=N;i++){const on=i<N&&b[i]&&b[i].f&bit;if(on&&a<0)a=i;if(!on&&a>=0){s+=`<rect x="${F.X(a/30)}" y="${y}" width="${Math.max(1.5,F.X(i/30)-F.X(a/30))}" height="9" fill="${c}"/>`;a=-1}}return s};
+  const stops=D.stops.filter(q=>q.t>=d.k&&q.t<d.k+DAY);
+  const us=D.uses.filter(o=>o.t1>d.k&&o.t0<d.k+DAY);
+  const diff=plan?differs(mo,plan):[],off=diff.reduce((a,[x,y])=>a+(y-x)/30,0),nt=e.previousElementSibling,long_=off<1?Math.round(off*60)+' min':f1(off)+' h';
+  nt.textContent=nt.dataset.t+(!plan?'':srv?off?` Off schedule for ${long_}.`:' Followed the schedule.':off?` Different from usual for ${long_}.`:' Ran as usual.');
+  // The rows, from the bottom of the plot.
+  const two=narrow(),y0=H-M.b,row=two?[9,30,51]:[9,23,37],name=(y,n)=>`<text x="${M.l-7}" y="${y0+y}" text-anchor="end">${n}</text>`;
+  const names=name(row[0]+9,'In use')+(two?name(32,`Heating<tspan x="${M.l-7}" dy="13">Element</tspan>`):name(row[1]+9,'Heating Element'))+name(row[2]+9,'Heat pump');
+  // Each 2-minute step is as dark as the share of its readings with hot water in use.
+  const use=b.map((o,i)=>o&&o.s?`<rect x="${F.X(i/30).toFixed(1)}" y="${y0+row[0]}" width="${(F.X(1/30)-F.X(0)+.3).toFixed(1)}" height="9" fill="var(--ink)" fill-opacity="${(.12+.88*(o.s/o.n)**2).toFixed(2)}"/>`:'').join('');
+  const L=line('l'),U=line('u'),A=power?tenMin(false):null,dhw=dhwOn(),airy=airOn(); // the hover text is read later, when the globals may be another view's
+  const panels=[dhw&&(y=>pct(line('g'),F,w,y)),A&&(y=>elec(A,F,w,y)),airy&&(y=>air(line('a'),F,w,y))].filter(Boolean),total=totalH(H,panels.length);
+  put(e,w,total,F.s+vlines(F.X,M.t,H-6-M.t,w)+(plan?band(mo,F.X,4,'Ran')+band(plan,F.X,27,srv?'Plan':'Usual')+diff.map(([a,b])=>`<rect x="${F.X(a/30)}" y="50" width="${F.X(b/30)-F.X(a/30)}" height="5" fill="var(--hot)"/>`).join(''):band(mo,F.X))+(S.use?marks(us,d.k,F.X,H):'')+thr(F,w)+use+strip(1,'var(--cold)',y0+row[2])+strip(2,'url(#hatch)',y0+row[1])+names+ln(L,F,'cold')+ln(U,F,'hot')+ends(F,w,U,L)+panels.map((f,i)=>f(H+i*PH)).join('')+hours(F.X,total-6,w));
+  PD=null;
+  hover(e,F.X,total-24+M.b,N,(i,h)=>{const o=b[i]||b[i-1]||b[i+1],t=v=>f1(temp(v))+deg(),z=S.use&&us.find(q=>(isUse(q)||q.kind!=='maybe')&&d.k+h*36e5>=q.t0-12e4&&d.k+h*36e5<=q.t1+12e4),zt=z?(z.kind==='timer'?'Repeats daily, likely automatic':z.kind==='pump'?'Recirculation pump start':`${sizeOf(z)} use, ${sure[z.kind].toLowerCase()}`)+` (${Math.round(delta(z.F))}${deg()} drop${z.pump&&z.kind!=='pump'?' beyond the recirculation pump start':''})\n`:'';if(!o)return`Not logged\n${clock(h)}`;
+    const on=o.f&2?'heating element on':o.f&1?'heat pump on':'',k=A&&A[h*6|0],electricity=k?`${(k[0]+k[1]).toFixed(2)} kW average over 10 min\nHeat pump alone ${k[0].toFixed(2)} kW\nWhile heating element ran ${k[1].toFixed(2)} kW${on&&`\n${on[0].toUpperCase()+on.slice(1)}`}`:`${Math.round(o.w/o.n)} W${on&&', '+on}`;
+    return`${zt}${clock(h)}\nTop ${t(o.u/o.n)}\nBottom ${t(o.l/o.n)}${dhw&&o.g===o.g?`\nDomestic hot water (DHW) ${Math.round(o.g/o.n)}%`:''}${airy&&o.a===o.a?`\nAmbient air ${t(o.a/o.n)}`:''}${stops.filter(q=>Math.abs(q.t-d.k-h*36e5)<3e5).map(q=>`\nHeat pump stopped. ${q.why}`).join('')}\n${electricity}${o.s?`\nHot water in use${o.s<o.n?' (on and off)':''}`:''}${X.nomode?'':`\nMode: ${MODES[o.m][0]}${plan&&o.m!==plan[i]?`\n${srv?'Scheduled':'Usually'}: ${MODES[plan[i]][0]}`:''}`}`});M.b=26;M.r=10;M.l=left}
+let io=null,by=new Map(),RG=null;
+// brief: only what the figures shown beside the chart do not already say.
+const about=(d,brief)=>{const s=D.stops.filter(o=>o.t>=d.k&&o.t<d.k+DAY);return`${f1(d.H)} h logged.${brief?'':` Lowest top ${f1(temp(d.min))}${deg()} at ${clock((d.mt-d.k)/36e5)}. ${f1(d.hp+d.el)} kWh, ${f1(d.el)} with the heating element.`}${s.map((o,i)=>`${i?';':' Heat pump stopped'} ${clock(o.t%DAY/36e5)} (${o.why.replace(/^./,c=>c.toLowerCase())})`).join('')}${s.length?'.':''}`};
+// One day of a long range, read in full when it scrolls into view.
+async function fullDay(e,d){const me=turn;let X;try{X=got.get(iso(d.k))||fullCache.get(iso(d.k));if(!X){X=await loadDay(iso(d.k));fullCache.set(iso(d.k),X);if(fullCache.size>12)fullCache.delete(fullCache.keys().next().value)}}catch{by.set(e,d);io?.observe(e);return}
+  if(me!==turn||!e.isConnected||!X)return;oneDay(e,{k:d.k,i0:0,i1:X.t.length-1},RG,X)}
+const fullCache=new Map();
+function drawDay(e,d){D.coarse?fullDay(e,d):oneDay(e,d,RG)}
+function byDay(){const L=[...Q.list].reverse(); // newest first
+  const box=$('days');RG=range();
+  if(auto&&[...box.children].map(e=>e.id).join()===L.map(d=>'d-'+iso(d.k)).join()){L.forEach((d,i)=>{const[,p,v]=box.children[i].children,was=p.dataset.t;p.dataset.t=about(d);by.set(v,d);if(!v.childElementCount){p.textContent=p.dataset.t;v.style.height=tall()+'px'}else if(!D.coarse||was!==p.dataset.t)drawDay(v,d)});return}
+  io?.disconnect();by=new Map();
+  box.innerHTML=L.map(d=>`<article id="d-${iso(d.k)}"><h3>${nice(d.k)}</h3><p data-t="${esc(about(d))}">${esc(about(d))}</p><svg tabindex="0" role="img" aria-label="Tank temperatures on ${nice(d.k)}"></svg></article>`).join('');
+  io=new IntersectionObserver(es=>es.forEach(x=>{if(x.isIntersecting){io.unobserve(x.target);drawDay(x.target,by.get(x.target))}}),{rootMargin:'500px'});
+  box.querySelectorAll('svg').forEach((s,i)=>{s.style.height=tall()+'px';by.set(s,L[i]);io.observe(s)})}
+const open=k=>{S.view='day';render();$('d-'+iso(k))?.scrollIntoView({block:'start'})};
+
+/* ---------- the tank ---------- */
+// The heater has two temperature sensors. Their heights, as a share of the tank from the bottom, are the
+// starting values in nwp500-python's tank model (sim/params.py: upper_probe_height, lower_probe_height).
+const LOW=.2,UP=.85;
+let NX=null; // the readings the tank is drawn from
+const tempAt=(h,u,l)=>h<=LOW?l:h>=UP?u:l+(u-l)*(h-LOW)/(UP-LOW);
+// Canvas needs real colors, and a mix in OKLab so it matches the CSS keys.
+let PAL=null;
+function palette(){const e=document.createElement('i'),c=document.createElement('canvas').getContext('2d',{willReadFrequently:true});document.body.append(e);
+  const get=v=>{e.style.color=`var(--${v})`;c.fillStyle=getComputedStyle(e).color;c.fillRect(0,0,1,1);return[...c.getImageData(0,0,1,1).data].slice(0,3)};
+  PAL=Object.fromEntries(['cold','hm','hot','ink'].map(k=>[k,get(k)]));e.remove();
+  const lin=x=>(x/=255)<=.04045?x/12.92:((x+.055)/1.055)**2.4,srgb=x=>Math.round(255*Math.max(0,Math.min(1,x<=.0031308?12.92*x:1.055*x**(1/2.4)-.055)));
+  const lab=([r,g,b])=>{r=lin(r);g=lin(g);b=lin(b);const l=Math.cbrt(.4122214708*r+.5363325363*g+.0514459929*b),m=Math.cbrt(.2119034982*r+.6806995451*g+.1073969566*b),s=Math.cbrt(.0883024619*r+.2817188376*g+.6299787005*b);return[.2104542553*l+.793617785*m-.0040720468*s,1.9779984951*l-2.428592205*m+.4505937099*s,.0259040371*l+.7827717662*m-.808675766*s]};
+  const rgb=([L,A,B])=>{const l=(L+.3963377774*A+.2158037573*B)**3,m=(L-.1055613458*A-.0638541728*B)**3,s=(L-.0894841775*A-1.291485548*B)**3;return[srgb(4.0767416621*l-3.3077115913*m+.2309699292*s),srgb(-1.2684380046*l+2.6097574011*m-.3413193965*s),srgb(-.0041960863*l-.7034186147*m+1.707614701*s)]};
+  const C=lab(PAL.cold),N=lab(PAL.hm),H=lab(PAL.hot);
+  PAL.ramp=Array.from({length:257},(_,i)=>{const p=i/128,[a,b,q]=p<1?[C,N,p]:[N,H,p-1];return rgb(a.map((v,k)=>v+(b[k]-v)*q))})}
+const SPAN=20; // °F either side of the low line at which the colors are fully cold or hot
+const colorOf=t=>PAL.ramp[Math.max(0,Math.min(256,Math.round((t-S.thr+SPAN)/(2*SPAN)*256)))];
+const css=c=>`rgb(${c.join()})`;
+function sized(c,w,h){const r=devicePixelRatio||1,W=Math.round(w*r),H=Math.round(h*r);c.style.width=w+'px';c.style.height=h+'px';if(c.width!==W||c.height!==H){c.width=W;c.height=H}const g=c.getContext('2d');g.setTransform(r,0,0,r,0,0);g.clearRect(0,0,w,h);return[g,r]}
+// One column of the tank's colors, for a top and bottom reading in °F.
+function fill(rows,u,l){const c=document.createElement('canvas');c.width=1;c.height=rows;const g=c.getContext('2d'),im=g.createImageData(1,rows),p=im.data;
+  for(let y=0;y<rows;y++){p.set(colorOf(tempAt(1-(y+.5)/rows,u,l)),y*4);p[y*4+3]=255}g.putImageData(im,0,0);return c}
+const at24=(t,x)=>{let a=0,b=t.length;while(a<b){const m=(a+b)>>1;t[m]<x?a=m+1:b=m}return a};
+// The tank's size and place in its canvas, in CSS pixels. The labels beside it are placed from the same figures.
+const TANK={x:8,top:6,w:96,h:250,lead:18},tankY=f=>TANK.top+TANK.h*(1-f);
+function drawTank(){if(!NX)return;const c=$('tank'),X=NX,i=X.t.length-1,u=X.u[i],l=X.l[i],{x:x0,top,w:tw,h,lead}=TANK,W=x0+tw+lead,H=top+h+10,rad=26;
+  const[g,r]=sized(c,W,H),shell=()=>{g.beginPath();g.roundRect(x0,top,tw,h,rad)};
+  g.save();shell();g.clip();g.imageSmoothingEnabled=false;g.drawImage(fill(Math.round(h*r),u,l),x0,top,tw,h);
+  // Where the water is at the low-hot-water temperature. With the sensors closer than 3°F, any height would be a guess.
+  const line=(u-S.thr)*(l-S.thr)<0&&Math.abs(u-l)>=3;g.strokeStyle=css(PAL.ink);
+  if(line){const y=top+h*(1-(LOW+(S.thr-l)/(u-l)*(UP-LOW)));g.lineWidth=1.5;g.beginPath();g.moveTo(x0,y);g.lineTo(x0+tw,y);g.stroke()}
+  g.restore();$('lkw').hidden=!line;g.strokeStyle=css(PAL.ink);g.lineWidth=3;shell();g.stroke();
+  // Sensors on the right wall, each with a leader to its label.
+  g.fillStyle=css(PAL.ink);for(const f of[UP,LOW]){const y=tankY(f);g.lineWidth=2;g.beginPath();g.moveTo(x0+tw-12,y);g.lineTo(W,y);g.stroke();g.beginPath();g.arc(x0+tw-14,y,3,0,7);g.fill()}
+  // Hot water out at the top, cold water in at the lower left, and feet.
+  g.lineWidth=5;g.beginPath();g.moveTo(x0+tw*.68,top);g.lineTo(x0+tw*.68,top-6);g.moveTo(x0,top+h-rad*.7);g.lineTo(x0-7,top+h-rad*.7);g.moveTo(x0+tw*.25,top+h);g.lineTo(x0+tw*.25,top+h+7);g.moveTo(x0+tw*.75,top+h);g.lineTo(x0+tw*.75,top+h+7);g.stroke();
+  // Each label's large figure is 30px high and centered on its sensor.
+  $('lup').style.marginTop=tankY(UP)-15+'px';$('tankbox').style.gridTemplateRows=`${tankY(LOW)-15}px auto`;
+  c.setAttribute('aria-label',`The tank now: ${f1(temp(u))}${deg()} at the upper sensor, ${f1(temp(l))}${deg()} at the lower sensor.`)}
+// " , rising …" after a temperature; nothing when there is no figure.
+const change=r=>r==null?'':`, ${trend(r)}`;
+function hero(X){NX=X;if(!PAL)palette();$('heroviz').hidden=false;
+  $('c0').textContent=`${Math.round(temp(S.thr-SPAN))}${deg()}`;$('c1').textContent=`${Math.round(temp(S.thr+SPAN))}${deg()}`;$('lk').textContent=`Where the water is ${degrees(S.thr)}`;drawTank()}
+
+/* ---------- current state ---------- */
+// From the newest reading there is, whatever dates are selected below.
+let seen='';
+// Midnight at the start of the viewer's date, on the same scale as the readings.
+const todayK=()=>Math.floor((Date.now()-new Date().getTimezoneOffset()*6e4)/DAY)*DAY;
+const hm=ms=>{const m=Math.max(0,Math.floor(ms/6e4));return`${m/60|0} h ${m%60} min`};
+function nowState(){const ps=(LIST||[]).slice(-7).map(x=>got.get(x)).filter(Boolean);if(!ps.length)return;const X=joinDays(ps,LIST);const i=X.t.length-1;if(i<0)return;
+  const t=X.t[i],stale=AGE>9e5,key=[t,X.t.length,stale,N?N.data.t.length:0,S.tim,S.only,S.thr,S.unit,...Object.keys(DET).map(k=>S[k]),JSON.stringify(S.runs)].join();
+  const f=X.f[i],today=Math.floor(t/DAY)*DAY===todayK(),stamp=`${clock(t%DAY/36e5)}${today?'':` on ${nice(t)}`}`;
+  $('say').textContent=stale?`No new readings since ${stamp}`:X.u[i]>=S.thr?'Hot water is ready':f&3?'Heating up':'Hot water is low';
+  const r=stale?null:rate(X,i);
+  $('sst').textContent=stale?`No readings since ${today?clock(t%DAY/36e5):nice(t)}`:`${$('say').textContent}, ${Math.round(temp(X.u[i]))}${deg()}`;
+  // Spaces that do not break keep the corner to a few short lines on a phone.
+  $('sas').textContent=`${stale?'Last\u00a0reading':'As\u00a0of'} ${clock(t%DAY/36e5).replace(/ /g,'\u00a0')}, ${nice(t).replace(/ /g,'\u00a0')}`;
+  $('asof').textContent='';
+  for(const[id,v,where,d]of[['lup',X.u[i],'top',r&&r.u],['llo',X.l[i],'bottom',r&&r.l]])$(id).innerHTML=`<b>${f1(temp(v))}${deg()}</b>at the ${where}${change(d)}`;
+  $('old').textContent=stale?'The collector may have stopped. Run “nwp500 status” on the computer that logs.':'';
+  if(key===seen)return;seen=key;const w=X.w[i],last=(N?N.data.uses:findUses(X)).filter(isUse).at(-1),since=last?t-last.t1:0,day=x=>Math.floor(x/DAY);
+  $('nl').innerHTML=[['Since last draw',!last?'None found':since<3e5?'Under 5 min':hm(since),last?`${sizeOf(last)}, ended about ${clock(Math.min(last.t1,t)%DAY/36e5)}${day(last.t1)===day(t)?'':', '+nice(last.t1)}`:'in the last few days'],
+    ['Mode',X.nomode||!X.m[i]?'Not recorded':MODES[X.m[i]][0]],
+    ['Heating',`${f&2?(f&1?'Heat pump and heating element':'Heating element'):f&1?'Heat pump':'Off'}, ${(w/1000).toFixed(2)} kW`]].map(([a,b,c])=>`<div><dt>${a}</dt><dd>${b}${c?`<small>${c}</small>`:''}</dd></div>`).join('');
+  hero(X)}
+
+/* ---------- paging ---------- */
+const dayList=()=>LIST;
+const near=dir=>{const L=dayList(),one=S.from===S.to;return dir<0?L.filter(x=>one?x<S.from:x<=S.to).at(-1):L.find(x=>x>S.to)};
+function page(dir){const x=near(dir);if(!x)return;S.from=S.to=x;S.n=x===dayList().at(-1)?1:null;go()}
+
+/* ---------- page ---------- */
+const keyLine=(cls,t)=>`<span><i class="line ${cls}"></i>${t}</span>`;
+const leftM=()=>narrow()?44:76;
+const bounds=()=>[LIST[0],LIST.at(-1)];
+const yesterday=()=>iso(todayK()-DAY);
+// The quick ranges' names and states. They depend on the date, so they are also checked between new readings.
+function quickRanges(){if(!LIST)return;const y=yesterday(),b=$('yest'),none=!LIST.includes(y);b.disabled=none;b.title=none?'There are no readings for yesterday':'';
+  b.setAttribute('aria-pressed',S.from===y&&S.to===y);document.querySelector('#pre [data-n="1"]').textContent=LIST.at(-1)===iso(todayK())?'Today':'Latest day';
+  document.querySelectorAll('#pre [data-n]').forEach(x=>x.setAttribute('aria-pressed',S.n!=null&&+x.dataset.n===S.n))}
+// Long ranges: totals from the full readings replace those from the averages.
+function exact(){const x=D.totals;if(!x)return;for(const k of['H','low','hp','el','min','mt','hh','ha','hb','mh','mk','me'])Q[k]=x[k];for(const d of Q.list){const y=x.days.get(d.k);if(y)Object.assign(d,y)}}
+const tankLines=()=>keyLine('hot','Top of tank')+keyLine('cold','Bottom of tank'),lowLine=()=>keyLine('dash',`Your ${degrees(S.thr)} line`);
+const pumpKey=(pr,note='')=>pr.length?`<span><i class="box shade"></i>Recirculation pump hours you entered${note}</span>`:'';
+// A day chart's Plan row can show a mode the heater never ran, so the legend lists those too.
+const planned=()=>SC?Q.list.map(d=>SC.day[new Date(d.k).getUTCDay()]):[];
+// Now's chart names its own lines and rows, except that a narrow one has no room for the names at the line ends.
+const nowKey=pr=>modeKey(planned())+(narrow()?tankLines()+lowLine():'')+pumpKey(pr)+`<span><i class="box cold"></i>Heat pump alone, or standby</span><span><i class="box hatch"></i>While the heating element runs</span>`;
+const dayKey=pr=>modeKey(planned())+tankLines()+lowLine()+pumpKey(pr)+(D.use?`<span><i class="box inkbox"></i>Heater’s “in use” signal (faint means on and off)</span>`:'')+`<span><i class="box hatch"></i>Heating element on</span><span><i class="box cold"></i>Heat pump on</span>`;
+// Temperature fields, with their limits and steps in °F as the page has them. diff: a difference between two temperatures.
+const FIELD=Object.fromEntries(['thr','uMin','uFast','uBot','uPump'].map(k=>[k,{diff:k!=='thr',places:k==='uFast'?2:1,min:+$(k).min,max:+$(k).max,step:+$(k).step}]));
+const fieldValue=(k,v)=>FIELD[k]?+(FIELD[k].diff?delta(v):temp(v)).toFixed(FIELD[k].places):v;
+// Sets a field's value, limits and step for the chosen unit, with a step that the value shown fits.
+function setField(k){const e=$(k),f=FIELD[k],v=fieldValue(k,S[k]);
+  if(f){const min=fieldValue(k,f.min),n=(v-min)/f.step;e.min=min;e.max=fieldValue(k,f.max);e.step=S.unit==='F'&&Math.abs(n-Math.round(n))<1e-9?f.step:10**-f.places}
+  e.value=v}
+// A typed figure in °F, or the old setting when it is outside the field's limits.
+function typed(k){const e=$(k),f=FIELD[k],v=+e.value;
+  if(e.value===''||!(v>=+e.min&&v<=+e.max))e.value=fieldValue(k,S[k]);else S[k]=f?Math.max(f.min,Math.min(f.max,(f.diff?fromDelta:fromTemp)(v))):v}
+// The controls show the saved settings. A field being typed in is left alone.
+function syncControls(){
+  for(const i of['from','to'])if(document.activeElement!==$(i)||!auto)$(i).value=S[i];
+  for(const k of['thr',...Object.keys(DET)])if(document.activeElement!==$(k))setField(k);
+  for(const e of document.querySelectorAll('.u'))e.textContent=deg();
+  for(const e of document.querySelectorAll('[data-temp]'))e.textContent=degrees(+e.dataset.temp);
+  document.querySelectorAll('#unit button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.u===S.unit));
+  const X=N?N.data:D,np=!S.runs.length;$('pon').checked=S.pon&&!np;$('pon').disabled=$('uPump').disabled=np;$('ponn').textContent=np?'Add a recirculation pump run to use this.':'';$('uPumph').textContent=np?'Only used when recirculation pump runs are entered.':'Taken off any drop at the start of a recirculation pump run. What is left counts as use if it is big enough. 0 turns this off.';$('uon').checked=S.use;$('tim').checked=S.tim;$('only').checked=S.only;$('dhw').checked=S.dhw&&!(X&&X.nodhw);$('dhw').disabled=!!(X&&X.nodhw);$('aon').checked=S.air;
+  $('an').textContent=!X||X.am.some(v=>v===v)?'':'The loaded days have no ambient air temperature.';$('gn').textContent=X&&X.nodhw?'These readings have no domestic hot water (DHW) %.':''}
+function render(){
+  save();if(!D||tab!=='history')return;
+  drawnW=document.body.clientWidth;hide();M.l=leftM();M.r=10;M.b=26;nowState();$('prev').disabled=!near(-1);$('next').disabled=!near(1);$('pgl').textContent=S.from===S.to?nice(Date.parse(S.from)):`${nice(Date.parse(S.from)).slice(4)} – ${nice(Date.parse(S.to)).slice(4)}`;calc();exact();const pr=pumps();
+  syncControls();
+  document.querySelectorAll('#view button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===S.view));
+  quickRanges();
+  const n=Q.list.length,days_=Math.round((Date.parse(S.to)-Date.parse(S.from))/DAY)+1;$('body').hidden=!n;$('kpi').hidden=!n;
+  if(!n){$('find').textContent='No readings between these dates';$('cov').textContent=`The log runs from ${bounds().map(x=>nice(Date.parse(x))).join(' to ')}. Choose dates in that range.`;return}
+  const pc=Q.H?Q.low/Q.H*100:0,tot=Q.hp+Q.el;
+  $('find').textContent=Q.low<.02?`The top of the tank stayed above ${degrees(S.thr)}`:`The top of the tank was below ${degrees(S.thr)} for ${pc<1?'under 1':Math.round(pc)}% of the time`;
+  $('cov').textContent=`${f1(Q.H)} hours logged on ${n} date${n>1?'s':''}${days_>n?`. ${days_-n} date${days_-n>1?'s have':' has'} no data`:''}.${D.coarse?' Over '+LONG+' days, the lines are drawn from 5-minute averages.':''}`;
+  $('kpi').innerHTML=[[`Below ${degrees(S.thr)}`,f1(Q.low)+' h'],['Lowest top',f1(temp(Q.min))+deg(),`${nice(Q.mt)} ${clock(Q.mt%DAY/36e5)}`],['Per 24 hours logged',(Q.H?f1(tot/Q.H*24):'0')+' kWh'],['Used with the heating element on',(tot?Math.round(Q.el/tot*100):0)+'%']].map(([a,b,c])=>`<div><dt>${a}</dt><dd>${b}${c?`<small>${c}</small>`:''}</dd></div>`).join('');
+  $('agg').hidden=S.view!=='agg';$('day').hidden=S.view!=='day';
+  const no=!D.nomode?'':'These readings have no heater mode, so it is not shown.';
+  const bands=!SC?'The band above each chart is the mode the heater was set to.':'Ran is the mode the heater was in. '+(SC.src==='srv'?'Plan is the schedule for that weekday, read from your heater. The current schedule is shown on every date, even if it was different then.':`Usual is worked out from mode changes that repeat at the same time in this log${D.coarse?' (the latest 14 logged days)':''}. It treats Monday to Friday alike, and Saturday and Sunday alike.`)+' A red bar marks where they differ, such as a manual change.';
+  $('dn').textContent=(no||bands)+(S.use?' L, M and S mark a large, medium or small estimated use of hot water; paler ones are less certain.'+(S.runs.length?' P marks a drop as a recirculation pump run starts.':'')+' T marks a drop that repeats at the same time most days, likely something automatic such as a recirculation pump.':'')+(D.use?' In the In use row, a solid block is steady use. A faint, broken one is an on-and-off signal, which a running recirculation pump can cause.':' These readings have no “in use” signal.');$('mn').textContent=no||'The mode is the setting in effect, including your schedule. The heater can be idle in any mode.';$('mw').hidden=D.nomode;
+  if(S.view==='day'){markup($('k2'),dayKey(pr));byDay();return}
+  markup($('k1'),modeKey()+tankLines()+keyLine('dot','Coldest top logged')+lowLine()+pumpKey(pr,pr.some(x=>x[2]<1)?' (lighter where only some days have them)':''));
+  heat();typical();useByHour();power();stopTable();
+  markup($('mb'),Q.mh.map((h,i)=>[h,i]).filter(x=>x[0]>0).sort((a,b)=>b[0]-a[0]).map(([h,i])=>`<tr><td><i class="dot" data-bg="${i}"></i>${MODES[i][0]}</td><td>${f1(h)}</td><td>${h/Q.H<.005?'under 1':Math.round(h/Q.H*100)}%</td><td>${f1(Q.mk[i])}</td><td>${f1(Q.me[i])}</td></tr>`).join(''));$('tl').textContent=`Hours below ${degrees(S.thr)}`;
+  $('tb').innerHTML=Q.list.map(d=>`<tr><td><button data-k="${d.k}">${nice(d.k)}</button></td>${[d.H,temp(d.min),d.low,d.hp,d.el,d.hp+d.el].map(x=>`<td>${f1(x)}</td>`).join('')}</tr>`).join('')}
+function load(d,keep){D=d;const[a,b]=bounds();for(const i of['from','to']){$(i).min=a;$(i).max=b}
+  if(!keep||!S.from||S.from>b||S.to<a||S.from>S.to){S.to=b;S.from=iso(Math.max(Date.parse(a),Date.parse(b)-6*DAY))}
+  if(D.coarse){D.stops=[];D.uses=[];D.pending=true;useLast();setSchedLong();render();if(D.partial){$('work').hidden=false;$('workp').value=D.partial[0]/D.partial[1];$('workt').textContent=`Loading readings: ${D.partial[0]} of ${D.partial[1]} days`}else if(tab==='history')scan();else hstale=true} // worked out when History is in view
+  else{stopScan();D.stops=findStops();D.uses=findUses();setSched();render()}}
+const say=s=>{$('msg').hidden=!s;$('msg').firstElementChild.textContent=s||''};
+
+/* ---------- reading days from the server ---------- */
+/* days/index.json lists them, and only the days being shown are downloaded. */
+const got=new Map(),coarse=new Map(),marksOf=new Map();
+async function loadDay(x,step=0,signal){const q=await fetch(`days/${x}.csv${step?'?step='+step:''}`,{cache:'no-cache',signal});if(!q.ok)throw Error(await why(q,`days/${x}.csv could not be loaded`));
+  const t=await q.text();try{return parse(t,x)}catch{return null}}
+const why=async(q,what)=>{const t=(await q.text().catch(()=>'')).trim();return q.status===503&&t&&t.length<200?t:`${what} (${q.status}).`};
+async function inParallel(need,f){const me=turn;await Promise.all(Array.from({length:6},async()=>{for(let x;me===turn&&(x=need.shift());)await f(x)}))}
+function progressBar(n){const pr=$('prog');let done=0;if(n){pr.hidden=false;pr.value=0;$('body').classList.add('loading')}return()=>{pr.value=++done/n}}
+const endBar=()=>{$('prog').hidden=true;$('body').classList.remove('loading')};
+// The newest days in full, for the tank at the top and the current state.
+// Not cancelled by a change of dates in History: Now needs these whatever is chosen there.
+const need=async xs=>{await Promise.all(xs.filter(x=>!got.has(x)).map(async x=>got.set(x,await loadDay(x))))};
+const recent=list=>need(list.slice(-7));
+// Uses, stops and schedule for the newest days, worked out the way History does it.
+function analyse(X){const keep=[D,SC];D=X;try{X.stops=findStops();X.uses=findUses(X);setSched();N={data:X,sc:SC}}finally{[D,SC]=keep}}
+async function loadNow(){const want=LIST.slice(-NOW_DAYS);await need(want);const ps=want.map(x=>got.get(x)).filter(Boolean);if(!ps.length)throw Error('The daily files have no readable rows.');
+  analyse(joinDays(ps,LIST,got.get(LIST.at(-1))?.t.at(-1)))}
+async function daysFor(list){ // the chosen dates, topped up to 14 logged days so daily patterns can be recognized
+  await recent(list);
+  const T=x=>Date.parse(x),far=x=>x<S.from?T(S.from)-T(x):x>S.to?T(x)-T(S.to):0,out=new Set(list.filter(x=>!far(x)));
+  if((T(S.to)-T(S.from))/DAY+1>LONG&&out.size)return coarseFor(list,[...out]);
+  for(const x of list.filter(far).sort((a,b)=>far(a)-far(b)))if(out.size<14)out.add(x);
+  const need=[...out].filter(x=>!got.has(x)),step=progressBar(need.length);
+  try{await inParallel(need,async x=>{got.set(x,await loadDay(x));step()})}finally{endBar()}
+  const ps=[...out].sort().map(x=>got.get(x)).filter(Boolean);if(!ps.length)throw Error('The daily files have no readable rows.');
+  return joinDays(ps,list,got.get(list.at(-1))?.t.at(-1))}
+// Charts fill in as the averages arrive, newest days first.
+async function coarseFor(list,out){out.sort();const need=out.filter(x=>!coarse.has(x)).reverse(),step=progressBar(need.length),me=turn,last=()=>got.get(list.at(-1))?.t.at(-1);
+  const make=()=>{const have=out.filter(x=>coarse.get(x));return have.length?Object.assign(joinDays(have.map(x=>coarse.get(x)),list,last()),{coarse:true,range:out}):null};
+  let shown=Date.now(),done=0;
+  try{await inParallel(need,async x=>{const d=widen(await loadDay(x,300));coarse.set(x,d);step();done++;
+    if(me===turn&&done<need.length&&Date.now()-shown>1000){const part=make();if(part){$('body').classList.remove('loading');load(Object.assign(part,{partial:[out.filter(y=>coarse.has(y)).length,out.length]}),true);shown=Date.now()}}})}finally{endBar()}
+  const all=make();if(!all)throw Error('The daily files have no readable rows.');return all}
+
+/* ---------- long ranges ---------- */
+const scans=new Map();let scanN=0,scanStop=null,lastDone=null;
+const stopScan=()=>{scanN++;scanStop?.abort();scanStop=null;$('work').hidden=true};
+// Without a schedule from the heater, one is learned from the latest 14 days in full.
+let learned=null;
+function setSchedLong(){if(SRV){setSched();return}const d=D;if(learned){D=learned;setSched();D=d}else SC=null}
+function useLast(){const x=lastDone;if(x&&x.id===D.range.join()+S.from+S.to)Object.assign(D,{stops:x.r.stops,uses:x.r.uses,totals:x.r,pending:false})}
+const scanKey=()=>JSON.stringify([S.thr,...Object.keys(DET).map(k=>S[k]),S.runs]);
+async function scan(){const me=++scanN,d=D,from=S.from,to=S.to;scanStop?.abort();const ab=scanStop=new AbortController(),alive=()=>me===scanN;
+  const quiet=!d.pending; // a refresh that already has results updates them without a progress bar
+  const show_=(i,n)=>{if(quiet)return;$('work').hidden=false;$('workp').value=i/n;$('workt').textContent=`Working out hot water uses and heat pump stops: ${i} of ${n} days`};
+  try{show_(0,d.range.length);
+    if(!SRV){const ps=[];for(const x of d.range.slice(-14)){ps.push(await loadDay(x,0,ab.signal));if(!alive())return}learned=joinDays(ps.filter(Boolean),d.days);setSchedLong()}
+    const r=await longScan({days:d.range,from,to,load:x=>loadDay(x,0,ab.signal),cache:scans,key:scanKey(),mark:x=>marksOf.get(x)||'',progress:show_,alive});
+    if(!r||!alive())return;$('work').hidden=true;lastDone={id:d.range.join()+from+to,r};
+    if(D===d){Object.assign(D,{stops:r.stops,uses:r.uses,totals:r,pending:false});seen='';const was=auto;auto=true;try{render()}finally{auto=was}}}
+  catch(e){if(alive()){$('work').hidden=false;$('workt').textContent=`Could not finish working out uses and stops: ${e.message} Trying again shortly.`;setTimeout(()=>{if(alive())scan()},EVERY)}}}
+
+/* ---------- refreshing ---------- */
+const listDays=async()=>{const q=await fetch('days/index.json',{cache:'no-store'});if(!q.ok)throw Error(await why(q,'The list of days could not be loaded'));const a=(await q.json()).days;return Array.isArray(a)&&a.length?a.filter(x=>/^\d{4}-\d\d-\d\d$/.test(x)).sort():null};
+async function go(){if(!LIST)return;const me=++turn;stopScan();save();try{const d=await daysFor(LIST);if(me===turn){say('');load(d,true)}}catch(e){if(me===turn)say(e.message)}}
+let sched=null;
+const place=list=>{const b=list.at(-1);S.to=b;S.from=S.n?iso(Date.parse(b)-(S.n-1)*DAY):list[0];if(S.from<list[0])S.from=list[0]};
+async function readSched(){try{const q=await fetch('schedule.json',{cache:'no-cache'});if(!q.ok&&q.status!==404)return false;const t=q.ok?await q.text():'';if(t===sched)return false;sched=t;SRV=t?parseSched(t):null;return true}catch(e){if(e instanceof TypeError)return false;SRV=null;console.warn('schedule.json: '+e.message);return true}}
+// Reads the newest day and says how old it is, from the server's own clock.
+async function latest(x){const q=await fetch(`days/${x}.csv`,{cache:'no-cache'});if(!q.ok)throw Error(await why(q,`days/${x}.csv could not be loaded`));
+  const a=Date.parse(q.headers.get('date')),c=Date.parse(q.headers.get('last-modified'));AGE=a>=c?a-c:null;return q.text()}
+const take=(x,t)=>{try{got.set(x,parse(t,x))}catch{got.set(x,null)}};
+// Both return false when nothing changed, else the History data to show (true when History has not been opened).
+async function server(){await readSched();const list=await listDays();if(!list)return false;take(list.at(-1),await latest(list.at(-1)));await recent(list);
+  LIST=list;S.n=7;place(list);document.body.classList.remove('nodata');nowState();if(tab==='now')draw();
+  const bar=progressBar(1);try{await loadNow()}finally{bar();endBar()}
+  return wantH?daysFor(list):true}
+let size='',busy=false,wait=0;
+async function fresh(){
+  const news=await readSched(),list=await listDays();if(!list)return false;
+  const old=LIST.at(-1),b=list.at(-1),t=await latest(b),z=b+t.length+t.slice(-200);
+  if(z===size&&LIST.length===list.length&&N&&!(wantH&&!D)){if(!news)return false;analyse(N.data);return D||true}
+  take(b,t);coarse.delete(b);fullCache.delete(b);marksOf.set(b,z);
+  if(old&&old!==b){for(const x of list)if(x>=old&&x!==b){got.set(x,await loadDay(x));coarse.delete(x);fullCache.delete(x);marksOf.set(x,z)}if(S.n!=null)place(list)}
+  LIST=list;await loadNow();const d=wantH?await daysFor(list):true;size=z;return d}
+const footer=()=>{$('src').textContent=`${LIST.length} day${LIST.length===1?'':'s'} of readings, ${bounds().map(x=>nice(Date.parse(x))).join(' to ')}. Checks for new readings every 10 seconds.`};
+const EVERY=1e4; // every 10 seconds: look for new readings and redraw only when there are some
+async function tick(){if(busy||document.hidden)return;
+  if(tab==='settings')readHeater();
+  if(!tip.hidden&&wait++<6)return;wait=0; // do not pull a chart away from someone reading it, for up to a minute
+  busy=true;const me=turn;
+  try{const again_=!!N,d=N?await fresh():await server();
+    if(d){auto=again_;try{if(d!==true&&me===turn)load(d,true);if(tab!=='history'||!D)draw()}finally{auto=false}footer()}
+    say('');
+    if(!LIST){$('say').textContent=$('sst').textContent='No readings yet';$('sas').textContent='';$('asof').textContent='The collector has not saved anything. Run “nwp500 status” on the computer that logs. This page checks again every 10 seconds.'}
+    else nowState();
+    $('live').textContent=''}
+  catch(e){const why_=e instanceof TypeError?'The server did not answer.':e.message;
+    if(LIST){$('live').textContent=`${why_} Last tried ${new Date().toLocaleTimeString()}. Still trying every 10 seconds.`;say(`${why_} The charts show the last readings received.`)}
+    else{$('say').textContent=$('sst').textContent='Waiting for the readings';$('sas').textContent='';$('asof').textContent=`${why_} This page tries again every 10 seconds.${why_.includes('nwp500 status')?'':' If this goes on, run “nwp500 status” on the computer that logs.'}`}}
+  finally{busy=false;quickRanges()}}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)tick()});
+
+/* ---------- controls ---------- */
+for(const i of['from','to'])$(i).onchange=e=>{const v=e.target.value;if(!LIST||!v){e.target.value=S[i];return}S[i]=v;S.n=null;if(S.from>S.to)S[i==='from'?'to':'from']=v;go()};
+// After a setting changes: work out again what depends on it, then redraw the tab in view. History redraws all of
+// itself when it is next in view.
+function apply(recompute){save();drawnW=0;if(N)analyse(N.data);
+  if(D){if(D.coarse){setSchedLong();hstale=true}else{if(recompute)D.uses=findUses();setSched()}}
+  seen='';syncControls();draw();if(LIST)nowState()}
+const redo=()=>apply(true);
+$('unit').onclick=e=>{const u=e.target.dataset.u;if(u){S.unit=u;apply(false)}};
+const flag=(id,key,then=()=>apply(false))=>{$(id).onchange=e=>{S[key]=e.target.checked;then()}};
+$('thr').onchange=()=>{typed('thr');apply(false)};
+flag('tim','tim',redo);flag('uon','use');flag('aon','air');flag('dhw','dhw');flag('pon','pon');flag('only','only');
+for(const k of Object.keys(DET))$(k).onchange=()=>{typed(k);redo()};
+$('urs').onclick=()=>{Object.assign(S,DET,{only:false,tim:true});redo()};
+function runRows(){$('runs').innerHTML=S.runs.map((r,i)=>`<div class="run" role="group" aria-label="Pump run ${i+1}"><label>Starts<input type="time" data-i="${i}" data-f="a" value="${esc(r.a)}"></label><label>Ends<input type="time" data-i="${i}" data-f="b" value="${esc(r.b)}"></label><div class="dys">${WD.map((n,w)=>`<button data-i="${i}" data-w="${w}" aria-label="${n}" aria-pressed="${r.d.includes(w)}">${n.slice(0,2)}</button>`).join('')}</div><button data-i="${i}" data-x="1" aria-label="Remove pump run ${i+1}">Remove</button></div>`).join('')||'<p class="sub">No pump runs yet. That is right if you have no external recirculation pump.</p>'}
+$('runs').onchange=e=>{const{i,f}=e.target.dataset;if(f&&S.runs[i]){if(!e.target.value){e.target.value=S.runs[i][f];return}S.runs[i][f]=e.target.value;redo()}};
+$('runs').onclick=e=>{const b=e.target.closest('button');if(!b)return;const r=S.runs[b.dataset.i];if(b.dataset.x){S.runs.splice(+b.dataset.i,1);runRows();$('radd').focus()}else{const w=+b.dataset.w;r.d=r.d.includes(w)?r.d.filter(v=>v!==w):[...r.d,w];b.setAttribute('aria-pressed',r.d.includes(w))}redo()};
+$('radd').onclick=()=>{S.runs.push({a:'12:00',b:'13:00',d:[0,1,2,3,4,5,6]});runRows();$('runs').lastElementChild.querySelector('input').focus();redo()};
+$('pre').onclick=e=>{if(!LIST)return;if(e.target.id==='yest'){S.n=null;S.from=S.to=yesterday();return go()}const n=e.target.dataset.n;if(n==null)return;const[a,b]=bounds().map(x=>Date.parse(x));S.n=+n;S.to=iso(b);S.from=iso(+n?Math.max(a,b-(n-1)*DAY):a);go()};
+$('prev').onclick=()=>LIST&&page(-1);$('next').onclick=()=>LIST&&page(1);$('pw').onclick=e=>{if(e.target.dataset.p){S.pw=e.target.dataset.p;D&&render()}};$('view').onclick=e=>{if(e.target.dataset.v){S.view=e.target.dataset.v;D&&render()}};$('wb').onclick=$('ub').onclick=$('tb').onclick=e=>{const k=e.target.closest('button')?.dataset.k;if(k)open(+k)};
+$('whenb').onclick=()=>{const on=document.body.classList.toggle('whenopen');$('whenb').setAttribute('aria-expanded',on)};
+
+/* ---------- Now and Settings: one day, drawn the way History > By day draws it ---------- */
+// Runs f with the selection set to one date of the newest days, then puts History's own selection back.
+function onDay(k,f){const keep=[D,Q,SC,S.from,S.to];D=N.data;SC=N.sc;S.from=S.to=iso(k);M.l=leftM();M.r=10;M.b=26;
+  try{calc();return f(Q.list[0])}finally{[D,Q,SC,S.from,S.to]=keep}}
+function dayChart(id,d,brief,lead='',power=false){const e=$(id),p=e.previousElementSibling;p.dataset.t=lead+about(d,brief);oneDay(e,d,range(),D,power);e.setAttribute('aria-label',`Tank temperatures on ${nice(d.k)}`)}
+function drawToday(){$('sofar').hidden=$('tbox').hidden=$('tusec').hidden=!N;if(!N)return;const k=Math.floor(N.data.last/DAY)*DAY,now_=todayK();
+  onDay(k,d=>{const tot=d.hp+d.el,u=D.uses.filter(o=>o.t0>=d.k&&o.t0<d.k+DAY&&isUse(o));
+    $('h-today').textContent=k===now_?'So far today':nice(k);$('h-tu').textContent=k===now_?'Hot water uses today':`Hot water uses on ${nice(k)}`;
+    $('tk').innerHTML=[[`Below ${degrees(S.thr)}`,f1(d.low)+' h'],['Lowest top',f1(temp(d.min))+deg(),clock(d.mt%DAY/36e5)],['Electricity',f1(tot)+' kWh'],['Used with the heating element on',(tot?Math.round(d.el/tot*100):0)+'%']].map(([a,b,c])=>`<div><dt>${a}</dt><dd>${b}${c?`<small>${c}</small>`:''}</dd></div>`).join('');
+    markup($('tkey'),nowKey(pumps()));
+    dayChart('tchart',d,true,k===now_?'':`${nice(k)}. `,true);
+    $('tuo').textContent=u.length?found(u):'None found so far.';$('tuw').hidden=!u.length;
+    $('tub').innerHTML=biggest(u).map(useRow).join('')})}
+// A date in Now's table: that day in History > By day. The new address entry lets Back return to Now.
+$('tub').onclick=async e=>{const k=e.target.closest('button')?.dataset.k;if(!k)return;const x=iso(+k);
+  S.view='day';S.from=S.to=x;S.n=x===dayList().at(-1)?1:null;delete place_.history;
+  wantH=true;await go(); // read the date before showing History
+  addEventListener('hashchange',()=>$('d-'+x)?.scrollIntoView({block:'start'}),{once:true});
+  location.hash='history';$('t-history').focus({preventScroll:true})};
+// The newest date with about half a day or more logged, so there is something to tune against just after midnight.
+const previewDay=()=>{const X=N.data,end=Math.floor(X.last/DAY)*DAY;for(let k=end;k>X.t[0]-DAY;k-=DAY){const a=at24(X.t,k),b=at24(X.t,k+DAY)-1;if(b>a&&X.t[b]-X.t[a]>=11.5*36e5)return k}return end};
+const counts=(o,from,to)=>{const c=k=>o.filter(x=>x.t0>=from&&x.t0<to&&x.kind===k).length;return`${c('use')} likely, ${c('maybe')} less certain${S.only?' (not counted)':''}, ${S.runs.length?`recirculation pump starts: ${c('pump')}, `:''}daily repeats: ${c('timer')}.`};
+function drawPreview(){$('pv').hidden=!N;if(!N){$('ur').textContent='';return}const k=previewDay();
+  let text=`Found on ${nice(k)}: ${counts(N.data.uses,k,k+DAY)}`;
+  if(D&&!D.pending&&!hstale&&S.from!==S.to){const[A,B]=dates();text+=` In the dates chosen in History: ${counts(D.uses,A,B)}`}
+  if($('ur').textContent!==text)$('ur').textContent=text;
+  onDay(k,d=>{$('h-pv').textContent=`One day, ${nice(k)}`;markup($('pkey'),dayKey(pumps()));dayChart('pchart',d)})}
+
+/* ---------- the heater, in Settings ---------- */
+let heater=null,heaterAt=0,heaterBusy=false;
+function showHeater(){const h=heater||{},model=h.model?h.model+(h.tank_gallons?`, ${h.tank_gallons}-gallon`:''):'',serial=h.serial||'';
+  $('hfacts').hidden=!model&&!serial;$('hmodel').textContent=model||'Not reported yet';$('hserial').textContent=serial||'Not reported yet';
+  $('hnote').textContent=[serial&&'Reported by the heater’s control board. It may differ from the serial number on the heater’s label.',(!model||!serial)&&`${model||serial?'The':'Not reported yet. The'} collector asks when it connects, then once a day.`].filter(Boolean).join(' ')}
+// Asked for while there is nothing, then once an hour. A failure only leaves what is shown.
+async function readHeater(){if(heaterBusy||(heater&&Date.now()-heaterAt<36e5))return;heaterBusy=true;
+  try{const q=await fetch('heater.json',{cache:'no-cache'});if(q.ok||q.status===404){heater=q.ok?await q.json():null;heaterAt=Date.now();showHeater()}}
+  catch(e){console.warn('heater.json: '+e.message)}finally{heaterBusy=false}}
+
+/* ---------- tabs ---------- */
+const TABS=['now','history','settings'],tabOf=h=>TABS.includes(h.slice(1))?h.slice(1):'now',place_={};
+function drawHistory(){if(!LIST)return;if(!D){if(!wantH){wantH=true;$('find').textContent='Loading readings…';go()}return}
+  if(hstale){hstale=false;if(D.coarse)scan()}render()}
+function draw(){
+  if(tab==='history')return drawHistory();
+  hide();syncControls();
+  if(tab==='settings'){showHeater();readHeater();return drawPreview()}
+  if(LIST)nowState();drawTank();drawToday()}
+function showTab(name){if(name===tab)return;if(tab)place_[tab]=scrollY;hide();tab=name;document.body.dataset.tab=name;
+  for(const n of TABS){const b=$('t-'+n),on=n===name;b.setAttribute('aria-selected',on);b.tabIndex=on?0:-1;$('p-'+n).hidden=!on}
+  tops();const was=auto;auto=drawnW===document.body.clientWidth;try{draw()}finally{auto=was}
+  scrollTo({top:place_[name]||0,behavior:'instant'})}
+// How much of the window the rows that stick to the top cover, so that jumps land below them.
+function tops(){const a=$('tabs').offsetHeight,d=document.documentElement.style;d.setProperty('--tabh',a+'px');d.setProperty('--barh',a+(tab==='history'?$('bar').offsetHeight:0)+8+'px')}
+$('tabs').onclick=e=>{const n=e.target.closest('[role=tab]')?.dataset.tab;if(n&&n!==tab)location.hash=n};
+$('tabs').onkeydown=e=>{const i=TABS.indexOf(e.target.dataset.tab);if(i<0)return;const j={ArrowRight:(i+1)%3,ArrowLeft:(i+2)%3,Home:0,End:2}[e.key];if(j==null)return;e.preventDefault();$('t-'+TABS[j]).focus({preventScroll:true});location.hash=TABS[j]};
+history.scrollRestoration='manual';
+addEventListener('hashchange',()=>showTab(tabOf(location.hash)));
+addEventListener('scroll',hide,{passive:true});
+restore(lsGet());runRows();
+$('body').hidden=true;syncControls();
+{const o=new ResizeObserver(tops);o.observe($('tabs'));o.observe($('bar'))}
+// Redraw when the width, the pixel density or the colors change.
+let width=0,tm;const again=()=>{clearTimeout(tm);tm=setTimeout(()=>{seen='';const was=auto;auto=false;try{draw()}finally{auto=was}},120)};
+new ResizeObserver(()=>{const w=document.body.clientWidth;if(w===width)return;const first=!width;width=w;if(!first)again()}).observe(document.body);
+const retheme=()=>{PAL=null;if(NX){palette();drawTank()}};
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',retheme);new MutationObserver(retheme).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+addEventListener('resize',drawTank);
+showTab(tabOf(location.hash));
+tick();setInterval(tick,EVERY);

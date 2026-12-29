@@ -1,0 +1,39 @@
+[Unit]
+Description=Delete old NWP500 readings
+Documentation=file:///usr/share/doc/nwp500-monitor/
+ConditionPathExists=/opt/nwp500/venv/.complete
+
+[Service]
+Type=oneshot
+ExecStart=/opt/nwp500/venv/bin/python -I -B -m nwp500_monitor.cli prune
+InaccessiblePaths=-/etc/nwp500/credentials.toml
+PrivateNetwork=yes
+Nice=10
+User=nwp500
+Group=nwp500
+Environment=NWP500_CONFIG_DIR=/etc/nwp500 NWP500_STATE_DIR=/var/lib/nwp500 HOME=/var/lib/nwp500
+WorkingDirectory=/var/lib/nwp500
+StateDirectory=nwp500
+StateDirectoryMode=0750
+UMask=0027
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK

@@ -1,0 +1,48 @@
+[Unit]
+Description=NWP500 water heater web service
+Documentation=file:///usr/share/doc/nwp500-monitor/
+After=network-online.target nwp500-env.service
+Wants=network-online.target nwp500-env.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/opt/nwp500/venv/bin/python -I -B -m nwp500_monitor.cli serve
+Restart=on-failure
+RestartSec=15
+# The web service never needs the Navien login.
+InaccessiblePaths=-/etc/nwp500/credentials.toml
+# Only this computer (Apache) talks to it.
+IPAddressDeny=any
+IPAddressAllow=localhost
+User=nwp500
+Group=nwp500
+Environment=NWP500_CONFIG_DIR=/etc/nwp500 NWP500_STATE_DIR=/var/lib/nwp500 HOME=/var/lib/nwp500
+WorkingDirectory=/var/lib/nwp500
+StateDirectory=nwp500
+StateDirectoryMode=0750
+UMask=0027
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,17 @@
+#!/bin/sh
+# Run by nwp500-env.service (as root) before the services start: rebuild the
+# environment if the lock file changed. A failed download keeps the old one.
+set -u
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+NWP500_APP=/usr/lib/nwp500
+NWP500_ENV=/opt/nwp500
+# shellcheck source=env.sh
+. "$NWP500_APP/env.sh"
+
+env_current && exit 0
+build_env && exit 0
+if env_usable; then
+    say "WARNING: still using the previous environment; run 'sudo nwp500 setup' when online"
+    exit 0
+fi
+exit 1

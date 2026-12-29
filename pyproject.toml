@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nwp500-monitor"
+version = "0.6.0"
+description = "Log a Navien NWP500 water heater to SQLite and view it in a browser"
+requires-python = ">=3.14"
+license = "MIT"
+license-files = ["LICENSE", "THIRD-PARTY-NOTICES.md", "src/nwp500_monitor/page/fonts/OFL.txt"]
+dependencies = ["nwp500-python==9.16.8"]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.scripts]
+nwp500 = "nwp500_monitor.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+nwp500_monitor = ["page/*", "page/fonts/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "tests"]

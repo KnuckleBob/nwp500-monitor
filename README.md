@@ -1,0 +1,86 @@
+# nwp500-monitor
+
+nwp500-monitor records readings from a Navien NWP500 heat pump water heater and shows them as charts in your web browser. It runs on your own computer and keeps the readings there.
+
+This is an unofficial project. Navien did not make it and does not support it. It talks to Navien's online service through the [nwp500-python](https://github.com/eman/nwp500-python) library. It only asks the heater for its status and schedule. It does not change any heater setting.
+
+## How the parts fit
+
+```
+Navien online service
+        |
+    collector  ----->  database  <-----  daily clean-up
+                          |
+                     web service  ----->  Apache (Red Hat only)  ----->  your browser
+                          |
+                          +-------- on a Mac, straight to the browser
+```
+
+- The **collector** signs in with your Navien account and saves a reading about every 30 seconds.
+- The **database** is a single SQLite file.
+- The **web service** reads the database and serves the page.
+- The **daily clean-up** deletes readings older than the number of days you choose (365 unless you change it).
+
+The page has three tabs. **Now** shows the tank and how fast it is warming or cooling (it compares the last 3 minutes with the 3 minutes ending 10 minutes earlier), with today's figures under it. Beside them are today's charts on one time axis: temperatures, domestic hot water (DHW) %, electricity and ambient air temperature. Today's hot water uses are listed below. **History** shows the dates you choose. **Settings** shows your heater's model and controller serial number, and holds the temperature unit (°F or °C), chart, hot water use and optional recirculation pump settings. A recirculation pump is a separate, external one, not the heat pump.
+
+## Supported systems
+
+| System | Processors | How you open the page |
+|---|---|---|
+| Red Hat 9 and 10 (also Rocky, Alma, CentOS Stream) | x86_64, aarch64 | `http://your-server/nwp500/` |
+| macOS 26 | Intel, Apple silicon | `http://localhost:8009/` |
+| macOS 27 | Apple silicon only (Apple dropped Intel) | `http://localhost:8009/` |
+
+You need an internet connection and your Navien account email and password.
+
+## Quick start on Red Hat
+
+Copy this project folder to the server, open a terminal in it, and run:
+
+```bash
+sudo ./install.sh
+```
+
+It asks for your Navien login and starts everything. Then read [Install on Red Hat](docs/install-redhat.md) for the firewall, HTTPS, and the RPM package.
+
+## Quick start on a Mac
+
+Copy this project folder to the Mac, open Terminal in it, and run this **without** `sudo`:
+
+```bash
+./install.sh
+```
+
+Then open `http://localhost:8009/`. See [Install on macOS](docs/install-macos.md).
+
+## Guides
+
+- [Install on Red Hat](docs/install-redhat.md)
+- [Install on macOS](docs/install-macos.md)
+- [Settings and files](docs/configure.md)
+- [Who can open the page](docs/access-control.md)
+- [Move from the older CSV setup](docs/move-from-csv.md)
+- [Upgrade, back up, restore and remove](docs/upgrade-and-remove.md)
+- [Troubleshooting](docs/troubleshooting.md)
+
+## What has been tested
+
+Tested:
+
+- Automated tests of the collector, database, clean-up, import, commands and web service. They use a stand-in for Navien.
+- Install, upgrade and removal in Red Hat 9 and 10 containers on x86_64, also with a stand-in for Navien.
+
+Not tested yet:
+
+- A real water heater.
+- Apple silicon computers.
+- macOS 27.
+- A server with SELinux enforcing.
+- Red Hat on aarch64.
+- A complete install on a Mac with the background jobs running. The project's tests do not cover it.
+
+Watch the first day closely. `nwp500 status` tells you whether readings are arriving.
+
+## License and credits
+
+nwp500-monitor is released under the MIT License; see the file `LICENSE`. It relies on [nwp500-python](https://github.com/eman/nwp500-python) by Emmanuel Levijarvi and other libraries, and includes the Archivo font. See the file `THIRD-PARTY-NOTICES.md`. This project is not affiliated with Navien.

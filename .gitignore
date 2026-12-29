@@ -1,0 +1,23 @@
+# Built packages, caches and system files
+dist/
+build/
+*.egg-info/
+__pycache__/
+.pytest_cache/
+.venv/
+.DS_Store
+
+# Never publish readings, logins or local settings
+*.db
+*.db-shm
+*.db-wal
+*.csv
+*.csv.gz
+credentials.toml
+login.toml
+tokens*.json
+.env
+
+# Working notes, not part of the program
+/PLAN.md
+/DESIGN.md

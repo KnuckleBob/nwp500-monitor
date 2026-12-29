@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Water heater</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:,">
+<link rel="preload" href="fonts/archivo-latin-wdth-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="nodata">
+<noscript><p class="w">This page needs JavaScript to draw the charts.</p></noscript>
+<progress id="prog" max="1" value="0" hidden aria-label="Loading readings"></progress>
+
+<nav class="tabs" id="tabs" aria-label="Sections">
+  <div class="w">
+    <div role="tablist" aria-label="Sections">
+      <button role="tab" id="t-now" data-tab="now" aria-controls="p-now" aria-selected="true">Now</button>
+      <button role="tab" id="t-history" data-tab="history" aria-controls="p-history" aria-selected="false" tabindex="-1">History</button>
+      <button role="tab" id="t-settings" data-tab="settings" aria-controls="p-settings" aria-selected="false" tabindex="-1">Settings</button>
+    </div>
+    <p id="state"><span id="sst"></span><span id="sas"></span></p>
+  </div>
+</nav>
+
+<div id="msg" role="alert" hidden><p class="w"></p></div>
+
+<div id="p-now" role="tabpanel" aria-labelledby="t-now">
+<header class="hero w">
+  <h1 id="say">Reading the log…</h1>
+  <p id="asof"></p>
+  <p id="old" role="status"></p>
+  <div id="heroviz" hidden>
+    <div id="lcol">
+      <div id="tside">
+        <div id="tankbox"><canvas id="tank" role="img" aria-label="The tank now"></canvas><p id="lup"></p><p id="llo"></p></div>
+        <p class="key"><span><span id="c0"></span><i class="ramp" id="cramp"></i><span id="c1"></span></span><span id="lkw"><i class="line ink"></i><span id="lk"></span></span></p>
+        <p class="sub">Color away from the two sensors is estimated.</p>
+        <dl id="nl" class="facts"></dl>
+      </div>
+      <section id="sofar" aria-labelledby="h-today" hidden>
+        <h2 id="h-today">So far today</h2>
+        <dl id="tk" class="facts"></dl>
+      </section>
+    </div>
+    <div class="one" id="tbox" hidden><p></p><svg id="tchart" tabindex="0" role="img" aria-label="Tank temperatures today"></svg><div class="key" id="tkey"></div></div>
+  </div>
+</header>
+
+<section id="tusec" class="w" aria-labelledby="h-tu" hidden>
+  <h2 id="h-tu">Hot water uses today</h2>
+  <p class="sub" id="tuo"></p>
+  <div class="scroll" id="tuw" tabindex="0" role="region" aria-labelledby="h-tu"><table><thead><tr><th>Date</th><th>Started</th><th>Stopped</th><th>Minutes</th><th>Size</th><th>Tank drop <span class="u">°F</span></th><th class="wrap">Domestic hot water (DHW) % drop</th><th>Certainty</th></tr></thead><tbody id="tub"></tbody></table></div>
+</section>
+</div>
+
+<div id="p-history" role="tabpanel" aria-labelledby="t-history" hidden>
+<p class="w unlogged">History appears once there are readings.</p>
+<div class="bar" id="bar">
+  <div class="w barrow">
+    <div class="pager" role="group" aria-label="Page through days">
+      <button id="prev" aria-label="Previous day">←</button>
+      <b id="pgl" aria-live="polite"></b>
+      <button id="next" aria-label="Next day">→</button>
+    </div>
+    <div class="seg" id="view" role="group" aria-label="View"><button data-v="agg">Overview</button><button data-v="day">By day</button></div>
+    <button id="whenb" class="btn" aria-expanded="false" aria-controls="when">Dates</button>
+    <div id="when">
+      <div class="dates">
+        <input type="date" id="from" aria-label="Start date">
+        <span aria-hidden="true">to</span>
+        <input type="date" id="to" aria-label="End date">
+      </div>
+      <div class="pre" id="pre" role="group" aria-label="Quick date ranges">
+        <button data-n="0" aria-label="All dates">All</button><button data-n="30" aria-label="Last 30 days">30 days</button><button data-n="7" aria-label="Last 7 days">7 days</button><button id="yest">Yesterday</button><button data-n="1">Today</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<main class="w" id="main">
+  <h2 id="find"></h2>
+  <p class="sub" id="cov"></p>
+  <p class="working" id="work" hidden><span id="workt" role="status"></span><progress id="workp" max="1" value="0" aria-label="Working through long date range"></progress></p>
+
+  <div id="body">
+    <dl id="kpi" class="facts"></dl>
+
+    <div id="agg">
+      <section aria-labelledby="h-heat">
+        <h2 id="h-heat">Top-of-tank temperature</h2>
+        <p class="sub">Each row is a date. Select a row to open that day.</p>
+        <p class="key"><span><span id="r0"></span><i class="ramp"></i><span id="r1"></span></span><span><i class="box empty"></i>Not logged</span></p>
+        <svg id="heat" role="img" aria-label="Heatmap of top-of-tank temperature by date and time"></svg>
+      </section>
+
+      <section aria-labelledby="h-typ">
+        <h2 id="h-typ">Typical day</h2>
+        <p class="sub">The middle reading across the selected dates, minute by minute.</p>
+        <div class="key" id="k1"></div>
+        <svg id="typ" tabindex="0" role="img" aria-label="Median tank temperature by time of day"></svg>
+        <h3 id="h-el">Electricity by time of day</h3>
+        <div class="seg" id="pw" role="group" aria-label="What the bars show"><button data-p="kw">Average kW</button><button data-p="kwh">Total kWh</button></div>
+        <p class="sub" id="pn"></p>
+        <p class="key"><span><i class="box cold"></i>Heat pump alone, or standby</span><span><i class="box hatch"></i>While the heating element runs (heating element plus heat pump)</span></p>
+        <svg id="kwh" tabindex="0" role="img" aria-label="Electricity use by 10-minute slot"></svg>
+        <h3>When hot water is used</h3>
+        <p class="sub">An estimate from sudden drops in tank temperature, in 10-minute bars.</p>
+        <p class="key"><span><i class="box cold"></i>Likely use</span><span><i class="box mut"></i>Less certain</span></p>
+        <svg id="use" tabindex="0" role="img" aria-label="Share of estimated hot water use by 10-minute slot"></svg>
+        <svg id="airt" tabindex="0" role="img" aria-label="Median ambient air temperature by time of day"></svg>
+        <details class="how"><summary>How this is worked out</summary>
+          <p>Each minute of the typical day is the median of that minute across the selected dates. The band on top shows the most common mode at that time. Domestic hot water (DHW) % follows only the top of the tank: 0% is <span data-temp="95">95°F</span> or colder, 100% is your set temperature. The dashed line on the ambient air temperature panel is <span data-temp="41">41°F</span>, the coldest ambient air Navien allows for the heat pump.</p>
+          <p id="un"></p>
+        </details>
+      </section>
+
+      <section aria-labelledby="h-uses">
+        <h2 id="h-uses">Hot water uses</h2>
+        <p class="sub" id="uo"></p>
+        <div class="scroll" tabindex="0" role="region" aria-labelledby="h-uses"><table><thead><tr><th>Date</th><th>Started</th><th>Stopped</th><th>Minutes</th><th>Size</th><th>Tank drop <span class="u">°F</span></th><th class="wrap">Domestic hot water (DHW) % drop</th><th>Certainty</th></tr></thead><tbody id="ub"></tbody></table></div>
+      </section>
+
+      <section aria-labelledby="h-why">
+        <h2 id="h-why">Why the heat pump stopped</h2>
+        <p class="sub" id="wk"></p>
+        <div class="scroll" tabindex="0" role="region" aria-labelledby="h-why"><table><thead><tr><th>Date</th><th>Stopped</th><th class="l">Likely reason</th><th>Ran for</th><th>Top <span class="u">°F</span></th><th>Bottom <span class="u">°F</span></th><th>Set <span class="u">°F</span></th><th>Ambient air <span class="u">°F</span></th></tr></thead><tbody id="wb"></tbody></table></div>
+        <details class="how"><summary>How this is worked out</summary><p>The heater does not record a reason, so this is worked out from the readings at each stop. During time-of-use hours the heater aims a few degrees below your set temperature.</p></details>
+      </section>
+
+      <section aria-labelledby="h-mode">
+        <h2 id="h-mode">Time in each mode</h2>
+        <p class="sub" id="mn"></p>
+        <div class="scroll" id="mw"><table><thead><tr><th>Mode setting</th><th>Hours</th><th>Share of time</th><th>kWh used</th><th>With heating element kWh</th></tr></thead><tbody id="mb"></tbody></table></div>
+      </section>
+
+      <section aria-labelledby="h-tot">
+        <h2 id="h-tot">Daily totals</h2>
+        <p class="sub">Partial dates count only the hours logged.</p>
+        <div class="scroll" tabindex="0" role="region" aria-labelledby="h-tot"><table><thead><tr><th>Date</th><th>Hours logged</th><th>Lowest top <span class="u">°F</span></th><th id="tl"></th><th>Heat pump kWh</th><th>Heating element kWh</th><th>Total kWh</th></tr></thead><tbody id="tb"></tbody></table></div>
+      </section>
+    </div>
+
+    <div id="day" hidden>
+      <div class="key" id="k2"></div>
+      <details class="how"><summary>How to read these charts</summary><p id="dn"></p></details>
+      <div id="days"></div>
+    </div>
+  </div>
+
+</main>
+</div>
+
+<div id="p-settings" class="w" role="tabpanel" aria-labelledby="t-settings" hidden>
+<h2>Settings</h2>
+<p class="sub">Changes take effect at once. They are saved in this browser, not on the computer that logs.</p>
+<section aria-labelledby="h-heater">
+  <h3 id="h-heater">Your heater</h3>
+  <dl class="facts" id="hfacts" hidden><div><dt>Model</dt><dd id="hmodel"></dd></div><div><dt>Controller serial number</dt><dd id="hserial"></dd></div></dl>
+  <p class="sub" id="hnote"></p>
+</section>
+<div class="groups">
+<section aria-labelledby="h-charts">
+  <h3 id="h-charts">Charts</h3>
+  <div class="unit"><span id="unl">Temperature unit</span><div class="seg" id="unit" role="group" aria-labelledby="unl"><button data-u="F">°F</button><button data-u="C">°C</button></div></div>
+  <label><span>Low hot water is below (<span class="u">°F</span>)</span><input type="number" id="thr" min="80" max="140" step="1"></label>
+  <label class="chk"><input type="checkbox" id="dhw">Show domestic hot water (DHW) %</label><p class="sub" id="gn"></p>
+  <label class="chk"><input type="checkbox" id="aon">Show ambient air temperature</label><p class="sub" id="an"></p>
+  <label class="chk"><input type="checkbox" id="pon">Shade recirculation pump hours</label><p class="sub" id="ponn"></p>
+</section>
+<section aria-labelledby="h-runs">
+  <h3 id="h-runs">Recirculation pump (optional)</h3>
+  <p class="sub">Only needed if you have a separate, external hot water recirculation pump. The heater cannot see that pump, so add the times it runs here. The charts then shade those hours, and the usual drop in tank temperature when the pump starts is not counted as hot water use (set its size under Hot water use detection). If you have no external pump, leave this empty.</p>
+  <p class="sub">A run that ends after midnight belongs to the day it starts. A run with no days picked is off.</p>
+  <div id="runs"></div>
+  <p><button id="radd" class="btn">Add a pump run</button></p>
+</section>
+</div>
+<div class="tune">
+<section aria-labelledby="h-det">
+  <h3 id="h-det">Hot water use detection</h3>
+  <p class="sub" id="ur" role="status"></p>
+  <label class="chk"><input type="checkbox" id="uon">Mark estimated water use</label>
+  <label class="chk"><input type="checkbox" id="only">Count only likely uses</label>
+  <label class="chk"><input type="checkbox" id="tim">Leave out drops that repeat daily</label>
+  <div class="det">
+    <label><span>Smallest drop to count (<span class="u">°F</span>)</span><input type="number" id="uMin" min="1" max="30" step="0.5" aria-describedby="uMinh"></label><p class="sub" id="uMinh">Average tank temperature, corrected for heating. Raise it to ignore small drops.</p>
+    <label><span>Speed that starts a use (<span class="u">°F</span> in 5 min)</span><input type="number" id="uFast" min="0.4" max="6" step="0.1" aria-describedby="uFasth"></label><p class="sub" id="uFasth">Raise it to ignore slow cooling. Lower it to catch gentle use.</p>
+    <label>Join drops closer than (minutes)<input type="number" id="uGap" min="5" max="60" step="5" aria-describedby="uGaph"></label><p class="sub" id="uGaph">Lower it to split back-to-back showers.</p>
+    <label>Likely if “in use” is steady for (minutes)<input type="number" id="uSteady" min="1" max="30" step="0.5" aria-describedby="uSteadyh"></label><p class="sub" id="uSteadyh">A recirculation pump makes this signal flicker while it runs, so short steady spells prove little.</p>
+    <label><span>Likely if the bottom falls more than the top by (<span class="u">°F</span>)</span><input type="number" id="uBot" min="2" max="40" step="1" aria-describedby="uBoth"></label><p class="sub" id="uBoth">Cold water enters at the bottom. A recirculation pump cools top and bottom together.</p>
+    <label><span>Drop to expect when the recirculation pump starts (<span class="u">°F</span>)</span><input type="number" id="uPump" min="0" max="40" step="1" aria-describedby="uPumph"></label><p class="sub" id="uPumph">Taken off any drop at the start of a pump run above. What is left counts as use if it is big enough. 0 turns this off.</p>
+  </div>
+  <p><button id="urs" class="btn">Reset detection</button></p>
+</section>
+<section class="preview" id="pv" aria-labelledby="h-pv" hidden>
+  <h3 id="h-pv">One day</h3>
+  <div class="key" id="pkey"></div>
+  <div class="one"><p></p><svg id="pchart" tabindex="0" role="img" aria-label="Tank temperatures on one day"></svg></div>
+</section>
+</div>
+</div>
+
+<footer class="w">
+  <p id="src"></p>
+  <p id="live" aria-live="off"></p>
+</footer>
+<div id="tip" hidden></div>
+<svg class="defs" aria-hidden="true" width="0" height="0"><defs><pattern id="hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="5" class="h0"/><rect width="2" height="5" class="h1"/></pattern></defs></svg>
+<script src="calc.js"></script>
+<script src="long.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

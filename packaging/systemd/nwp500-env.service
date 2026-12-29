@@ -1,0 +1,12 @@
+[Unit]
+Description=NWP500 Python environment (rebuilt when the locked libraries change)
+Documentation=file:///usr/share/doc/nwp500-monitor/
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+# A unit of its own because it needs the network, which the web service is denied.
+Type=oneshot
+ExecStart=/usr/lib/nwp500/ensure-env
+TimeoutStartSec=30min
