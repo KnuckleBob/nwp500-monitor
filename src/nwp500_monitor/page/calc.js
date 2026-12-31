@@ -7,7 +7,7 @@ const DAY=864e5,MD='Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' '),
 const iso=t=>new Date(t).toISOString().slice(0,10),nice=t=>{const d=new Date(t);return `${WD[d.getUTCDay()]} ${MD[d.getUTCMonth()]} ${d.getUTCDate()}`};
 const clock=h=>{const m=Math.round(h*60)%1440,a=m/60|0;return `${a%12||12}:${String(m%60).padStart(2,'0')} ${a<12?'am':'pm'}`},hr=h=>`${h%12||12}${h%24<12?'a':'p'}`;
 const f1=x=>x.toFixed(1),esc=s=>String(s).replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
-const S={unit:'F',pw:'kw',air:true,n:7,tim:true,use:true,dhw:true,from:'',to:'',view:'agg',thr:105,pon:true,only:false,runs:[],goal:'balanced',notes:'',weekend:[0,6],typ:'all'};
+const S={unit:'F',pw:'kw',air:true,n:7,tim:true,use:true,dhw:true,from:'',to:'',view:'agg',thr:105,pon:true,only:false,runs:[],goal:'balanced',notes:'',weekend:[0,6],typ:'all',cold:55,tank:null,cals:[]};
 const DET={uMin:4,uFast:1,uGap:15,uSteady:5,uBot:8,uPump:12};Object.assign(S,DET);
 let D=null,Q=null; // D: all rows, Q: the selected range
 /* ---------- units ---------- */
@@ -28,6 +28,10 @@ function restore(saved){Object.assign(S,saved);
   S.notes=typeof S.notes==='string'?S.notes.slice(0,1000):'';
   const w=S.weekend;S.weekend=Array.isArray(w)&&w.every(x=>Number.isInteger(x)&&x>=0&&x<7)&&new Set(w).size===w.length?[...w].sort():[0,6];
   if(S.typ!=='wd'&&S.typ!=='we')S.typ='all';
+  const num=(v,a,b)=>Number.isFinite(v)&&v>=a&&v<=b;
+  if(!num(S.cold,33,80))S.cold=55;
+  if(!num(S.tank,20,200))S.tank=null; // null is the size the heater reports
+  S.cals=(Array.isArray(S.cals)?S.cals:[]).filter(c=>c&&['t','F','hot'].every(k=>Number.isFinite(c[k]))&&num(c.gal,1,200)).slice(-10).map(({t,F,hot,gal})=>({t,F,hot,gal}));
   delete S.sched;delete S.more} // a pasted schedule and the More charts choice, which the page no longer has
 
 /* ---------- weekdays and weekend ---------- */
@@ -111,6 +115,11 @@ function rate(X,i){const{t,u,l}=X,W=18e4,now=t[i],then=now-6e5;
 const trend=d=>{const v=Math.round(d*10)/10;return Math.abs(v)<.3?'steady':`${v>0?'rising':'falling'} ${delta(Math.abs(S.unit==='C'?d:v)).toFixed(1)}${deg()} per 10 min`};
 
 /* ---------- estimated hot water use ---------- */
+// Minutes the heater's hot water use signal was on between t0 and t1. Each reading counts until the next one, up to
+// 3 minutes, and the last one of the log for nothing. i and end are the first and last reading stamped in that time.
+function signalMinutes({t,f},t0,t1,i,end){let ms=0;while(i>0&&t[i-1]>t0-18e4)i--;
+  for(;i<=end&&i+1<t.length;i++)if(f[i]&4)ms+=Math.max(0,Math.min(t1,t[i+1],t[i]+18e4)-Math.max(t0,t[i]));
+  return ms/6e4}
 // Works in 5-minute steps on the average of both sensors. A step counts when the tank lost clearly more heat than it should have.
 const mins=x=>+x.slice(0,2)*60+ +x.slice(3);
 function findUses(X=D){const {t,u,l,f,pc}=X,St=3e5,b=[];for(let i=0;i<t.length;i++){const k=Math.floor(t[i]/St);let o=b.at(-1);if(!o||o.k!==k)b.push(o={k,n:0,h:0,e:0,i0:i});o.a=(u[i]+l[i])/2;o.u=u[i];o.l=l[i];o.d=pc[i];o.n++;o.h+=f[i]&1;o.e+=f[i]&2?1:0;o.i1=i}
@@ -123,6 +132,7 @@ function findUses(X=D){const {t,u,l,f,pc}=X,St=3e5,b=[];for(let i=0;i<t.length;i
   const day=x=>Math.floor(x/DAY)*DAY,out=[];
   for(const x of ev){if(x.F<S.uMin||x.u0+x.l0-x.u1-x.l1<S.uMin)continue; // the tank itself must cool by at least half the smallest drop
     const o={t0:x.a*St,t1:(x.b+1)*St,F:x.F,p:x.p,u0:x.u0,u1:x.u1,l0:x.l0,l1:x.l1,d0:x.d0,d1:x.d1},st=steady(x),bot=o.l0-o.l1;
+    o.on=signalMinutes(X,o.t0,o.t1,b[x.i].i0,b[x.j].i1); // kept on the use: long date ranges do not keep the readings
     o.long=st>=S.uSteady;o.kind=o.long||(bot>=S.uBot&&bot-(o.u0-o.u1)>=S.uBot)?'use':'maybe';
     // A pump run that starts in or just before the drop brings back cold pipe water. Take that off first.
     let n=0;for(const r of S.uPump>0?S.runs:[])if(r.a&&r.b&&r.a!==r.b)for(const k of[day(o.t0),day(o.t1)].filter((v,i,a)=>a.indexOf(v)===i)){const q=k+mins(r.a)*6e4;if(r.d.includes(new Date(k).getUTCDay())&&q>=o.t0-6e5&&q<=o.t1)n++}
@@ -140,6 +150,39 @@ const isUse=o=>o.kind==='use'||(o.kind==='maybe'&&!S.only);
 const sizeOf=x=>x.F>=18?'Large':x.F>=9?'Medium':'Small';
 const sure={use:'Likely',maybe:'Less certain',timer:'Repeats daily',pump:'Recirculation pump start'};
 
+/* ---------- gallons and flow ---------- */
+// The tank size the heater reports, set by the page. A size entered in Settings goes over it.
+let HEATER_TANK=null;
+const reportedTank=()=>Number.isFinite(HEATER_TANK)&&HEATER_TANK>0?HEATER_TANK:null,tankSize=()=>S.tank??reportedTank();
+// The hot water that takes F degrees off the tank's average, leaving at hot while cold water comes in. null when the
+// tank size is unknown, or the two are too close for a figure.
+const gallonsAt=(F,hot)=>{const tank=tankSize();return tank!=null&&hot-S.cold>=20?tank*F/(hot-S.cold):null};
+const rawGallons=o=>gallonsAt(o.F,(o.u0+o.u1)/2); // before calibration
+// What was measured over what was estimated, across the saved measurements together, so larger draws count for more.
+// It is worked out from their inputs, so it follows a new tank size or cold water temperature.
+function calibration(){let gal=0,est=0,n=0;for(const c of S.cals){const g=gallonsAt(c.F,c.hot);if(g>0){gal+=c.gal;est+=g;n++}}
+  const f=n?gal/est:1;return{n,factor:Math.max(.5,Math.min(2,f)),limited:f<.5||f>2}}
+const calFactor=()=>calibration().factor;
+const gallons=o=>{const g=rawGallons(o);return g==null?null:g*calFactor()};
+// Gallons a minute while the signal was on. With a pump start in the drop the signal includes the pump.
+const flowOf=o=>{const g=gallons(o);return g==null||!(o.on>=2)||o.pump?null:g/o.on};
+// The uses offered for calibration, newest first: over for 5 minutes, with an estimate, and with no gap in the log
+// from 5 minutes before to 5 minutes after, so the whole drop was seen.
+function calUses({t,uses}){const whole=o=>{const a=o.t0-3e5,b=o.t1+3e5;if(!(t[0]<a&&t.at(-1)-o.t1>=3e5))return false;
+    let i=0,j=t.length;while(i<j){const m=(i+j)>>1;t[m]<=a?i=m+1:j=m}
+    for(;i<t.length&&t[i-1]<b;i++)if(t[i]-t[i-1]>=3e5)return false;return true};
+  return uses.filter(o=>isUse(o)&&rawGallons(o)!=null&&whole(o)).reverse().slice(0,20)}
+// Saves a measurement of use o and returns '', or says why not and saves nothing.
+function addCal(o,gal){const est=rawGallons(o);
+  if(!(typeof gal==='number'&&gal>=1&&gal<=200))return'Enter the measured amount, from 1 to 200 gallons.';
+  if(est==null)return'That use has no estimate now. Check the tank size and cold water temperature.';
+  if(gal/est>2)return'That is more than twice the estimate, so another use may have been mixed in. Check the amount and the use you picked.';
+  if(gal/est<.5)return'That is less than half the estimate, so the use you picked may hold more than you measured. Check the amount and the use you picked.';
+  S.cals=[...S.cals.filter(c=>c.t!==o.t0),{t:o.t0,F:o.F,hot:(o.u0+o.u1)/2,gal}].slice(-10);return''}
+function calText(){const{n,factor,limited}=calibration(),p=Math.round((factor-1)*100),from=`from ${n} measurement${n===1?'':'s'}`;
+  if(!n)return S.cals.length?'Not calibrated. The saved measurements cannot be used with the present tank size and cold water temperature.':'Not calibrated.';
+  return(p?`Estimates are ${p>0?'raised':'lowered'} by ${Math.abs(p)}%, ${from}.`:`Estimates already match, ${from}.`)+(limited?` The measurements call for a bigger change than this allows, so it is limited to ${factor>1?'double':'half'}. Check the tank size and cold water temperature.`:'')}
+
 /* ---------- recovery after a use ---------- */
 // How long after use o stopped until the average of both sensors was back within 1°F of where it was before.
 // uses are the estimated uses, to say whether another one came first.
@@ -156,16 +199,21 @@ function recoveryText(r){const long=m=>{const v=Math.round(m/5)*5,h=v/60|0;retur
   return(r.minutes<5?'Under 5 min':`About ${long(r.minutes)}`)+(r.again?', incl. another use':'')}
 
 /* ---------- zoom ---------- */
-// A view is [h0,h1], in hours of the day shown, at least an hour wide; null is the whole day.
-function zoomTo(a,b){const w=Math.min(24,Math.max(1,b-a)),h0=Math.max(0,Math.min(24-w,(a+b-w)/2));return h0<=.05+1e-9&&h0+w>=23.95-1e-9?null:[h0,h0+w]}
-// Zooms by factor (under 1 is closer) keeping hour h where it is on screen.
-function zoomAt(view,h,factor){const[h0,h1]=view||[0,24],w=Math.min(24,Math.max(1,(h1-h0)*factor)),a=h-Math.max(0,Math.min(1,(h-h0)/(h1-h0)))*w;return zoomTo(a,a+w)}
+// A view is [h0,h1] inside a domain, at least `least` wide; null is the whole domain. As given, they are the hours of a
+// day, an hour at the least. History also zooms dates (day numbers) and ambient air (°F).
+function zoomTo(a,b,domain=[0,24],least=1){const[lo,hi]=domain,all=hi-lo;if(all<=least)return null;
+  const w=Math.min(all,Math.max(least,b-a)),h0=Math.max(lo,Math.min(hi-w,(a+b-w)/2)),near=all/480;return h0<=lo+near+1e-9&&h0+w>=hi-near-1e-9?null:[h0,h0+w]}
+// Zooms by factor (under 1 is closer) keeping the point h where it is on screen.
+function zoomAt(view,h,factor,domain=[0,24],least=1){const[h0,h1]=view||domain,w=Math.min(domain[1]-domain[0],Math.max(least,(h1-h0)*factor)),a=h-Math.max(0,Math.min(1,(h-h0)/(h1-h0)))*w;return zoomTo(a,a+w,domain,least)}
 // Two fingers that began at a and b, as shares of the plot's width over view, are now at c and d. The times under them
 // stay under them. Fingers that began nearly one above the other only move the view.
-function pinchZoom(view,a,b,c,d){const[h0,h1]=view||[0,24],w0=h1-h0,apart=Math.abs(b-a),
-  w=Math.min(24,Math.max(1,apart<.08?w0:w0*apart/Math.max(.02,Math.abs(d-c)))),x=h0+(a+b)/2*w0-(c+d)/2*w;return zoomTo(x,x+w)}
-// Moves a view just far enough to hold hour h.
-function panTo(view,h){if(!view)return null;const[h0,h1]=view,m=1/60,d=h<h0?h-m-h0:h>h1?h+m-h1:0;return zoomTo(h0+d,h1+d)}
+function pinchZoom(view,a,b,c,d,domain=[0,24],least=1){const[h0,h1]=view||domain,w0=h1-h0,apart=Math.abs(b-a),
+  w=Math.min(domain[1]-domain[0],Math.max(least,apart<.08?w0:w0*apart/Math.max(.02,Math.abs(d-c)))),x=h0+(a+b)/2*w0-(c+d)/2*w;return zoomTo(x,x+w,domain,least)}
+// Moves a view just far enough to hold the point h.
+function panTo(view,h,domain=[0,24],least=1){if(!view)return null;const[h0,h1]=view,m=(domain[1]-domain[0])/1440,d=h<h0?h-m-h0:h>h1?h+m-h1:0;return zoomTo(h0+d,h1+d,domain,least)}
+// A window of dates, as day numbers with the end left out: whole dates, 3 at the least, inside the domain. null for all of them.
+function snapDates(view,[lo,hi]){if(!view)return null;const all=hi-lo,w=Math.min(all,Math.max(3,Math.round(view[1]-view[0])));if(w>=all)return null;
+  const a=Math.max(lo,Math.min(hi-w,Math.round((view[0]+view[1]-w)/2)));return[a,a+w]}
 // Minutes between hour labels for a view so many hours wide on a plot px wide: the finest whose labels keep apart.
 const tickStep=(hours,px)=>[5,10,15,30,60,120,180,360,720].find(s=>s/60/hours*px>=(s<60?48:34))||1440;
 const ticks=([h0,h1],step)=>{const o=[];for(let m=Math.ceil(h0*60/step-1e-6)*step;m<=h1*60+1e-6;m+=step)o.push(m/60);return o};

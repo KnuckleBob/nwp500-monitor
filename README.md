@@ -4,7 +4,7 @@ nwp500-monitor records readings from a Navien NWP500 heat pump water heater and 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/now-dark.png">
-  <img src="docs/images/now-light.png" alt="The Now tab: the tank with its top and bottom temperatures, today's figures, and today's charts of temperature, domestic hot water, electricity and ambient air">
+  <img src="docs/images/now-light.png" alt="The Now tab: the tank with its top and bottom temperatures, today's figures, and today's charts of temperature, domestic hot water, electricity and ambient air, and today's hot water uses with estimated gallons and flow">
 </picture>
 
 *The Now tab, shown with made-up readings.*
@@ -40,9 +40,9 @@ Navien online service
 
 The page has four tabs. The pictures here use made-up readings.
 
-**Now** shows the tank and how fast it is warming or cooling (it compares the last 3 minutes with the 3 minutes ending 10 minutes earlier), with today's figures under it. Beside them are today's charts on one time axis: temperatures, domestic hot water (DHW) %, electricity and ambient air temperature. Today's hot water uses are listed below, each with its approximate recovery time: how long after the use stopped until the average tank temperature was back within 1°F (0.6°C) of where it was before. To look closer at today's charts, drag across them with a mouse or pen, or pinch with two fingers, and press **Show all 24 hours** to go back. With the chart focused, **+** and **-** zoom, the arrow keys move along it and **0** shows the whole day. The **Hot Water Use** row in the charts is the heater's own signal; the listed uses are estimates. It is the picture at the top of this page.
+**Now** shows the tank and how fast it is warming or cooling (it compares the last 3 minutes with the 3 minutes ending 10 minutes earlier), with today's figures under it. Beside them are today's charts on one time axis: temperatures, domestic hot water (DHW) %, electricity and ambient air temperature. Today's hot water uses are listed below, each with the estimated gallons used and average flow, and its approximate recovery time: how long after the use stopped until the average tank temperature was back within 1°F (0.6°C) of where it was before. To look closer at today's charts, drag across them with a mouse or pen, or pinch with two fingers, and press **Show all 24 hours** to go back. With the chart focused, **+** and **-** zoom, the arrow keys move along it and **0** shows the whole day. The **Hot Water Use** row in the charts is the heater's own signal; the listed uses are estimates. It is the picture at the top of this page.
 
-**History** shows the dates you choose, as an overview or day by day. The overview has each date's electricity split between the heat pump and the heating element, and a typical day that can be shown for all days, weekdays or the weekend. Two charts plot how fast the bottom of the tank warms, and the heat pump's power draw, against ambient air temperature, each with a slider for how hot the tank already is.
+**History** shows the dates you choose, as an overview or day by day. The overview has each date's electricity split between the heat pump and the heating element, and a typical day that can be shown for all days, weekdays or the weekend. Two charts plot how fast the bottom of the tank warms, and the heat pump's power draw, against ambient air temperature, each with a slider for how hot the tank already is. The table of hot water uses has the same estimated gallons and flow. Both are estimates of hot water leaving the tank, not flow at the tap. The overview's charts and the day-by-day charts zoom the same way as today's charts on **Now**. Charts that share the hours of the day zoom together, so the same hours can be compared; **Electricity by day** zooms by date, and the two heat pump charts by ambient air temperature.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/history-dark.png">
@@ -61,7 +61,7 @@ The page has four tabs. The pictures here use made-up readings.
   <img src="docs/images/advice-light.png" alt="The Advice tab: numbered suggestions with their evidence and trade-offs, the usual hot water times, and why the heating element ran">
 </picture>
 
-**Settings** shows your heater's model and controller serial number, and holds the temperature unit (°F or °C), chart, weekend days, hot water use and optional recirculation pump settings. A recirculation pump is a separate, external one, not the heat pump.
+**Settings** shows your heater's model and controller serial number, and holds the temperature unit (°F or °C), chart, weekend days, hot water use and optional recirculation pump settings, and the cold water temperature, tank size and calibration behind the gallon estimates. A recirculation pump is a separate, external one, not the heat pump.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/settings-dark.png">

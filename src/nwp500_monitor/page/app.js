@@ -8,6 +8,10 @@ let LIST=null; // the logged dates, oldest first
 let N=null;    // what Now and the Settings preview show: {data,sc}, from the newest NOW_DAYS logged days
 let tab=null,wantH=false,hstale=false,drawnW=0; // History is read only once it has been opened
 const NOW_DAYS=14; // the number History reads for one date, so both find the same hot water uses
+// History's zoom windows, one for each kind of axis; air is in °F. Not saved. Now's own is zoom, further down.
+const Z={hours:null,dates:null,air:null};
+// gest is the drag or pinch in progress, on any chart. renders counts History's full redraws.
+let gest=null,renders=0;
 
 /* ---------- drawing ---------- */
 let PD=null; // the one day being drawn, or null for all selected dates
@@ -46,17 +50,20 @@ const modeKey=(plans=[])=>D.nomode?'':Q.mh.map((h,i)=>h>0||plans.some(p=>p.inclu
 // The page's security policy refuses style attributes written into markup, so colors are set from script.
 const paint=root=>{for(const e of root.querySelectorAll('[data-bg]'))e.style.background=MODES[e.dataset.bg][1];for(const e of root.querySelectorAll('[data-style]'))e.style.cssText=e.dataset.style};
 const markup=(e,s)=>{e.innerHTML=s.replace(/ style="/g,' data-style="');paint(e)};
+// Where hours, or dates, fall across a chart. view: the window shown, or null for all of dom. X carries it. While zoomed
+// X.def goes into the chart and X.clip keeps data inside the plot; each chart has its own id, as several are on the page.
+function xScale(w,view,id,l=M.l,r=M.r,dom=[0,24]){const[a,b]=view||dom,X=h=>l+(h-a)/(b-a)*(w-l-r);X.view=view;
+  X.def=view?`<clipPath id="${id}"><rect x="${l}" y="0" width="${Math.max(0,w-l-r)}" height="100000"/></clipPath>`:'';
+  X.clip=d=>view?`<g clip-path="url(#${id})">${d}</g>`:d;return X}
 // unit '°' is a temperature: lo, hi and step are in °F, and the gridlines fall on round numbers of the chosen unit.
-// view: the hours [h0,h1] the plot's width stands for, or null for the whole day. X carries it, and X.clip keeps data
-// inside the plot while zoomed. Only Now's chart zooms, so there is one clip path.
-function frame(w,H,lo,hi,step,unit,labels=true,view=null){const[h0,h1]=view||[0,24],X=h=>M.l+(h-h0)/(h1-h0)*(w-M.l-M.r),Y=v=>H-M.b-(v-lo)/(hi-lo)*(H-M.t-M.b);let s=ground(w,M.t,H-M.t-M.b);
-  X.view=view;X.clip=d=>view?`<g clip-path="url(#zclip)">${d}</g>`:d;
-  if(view)s+=`<clipPath id="zclip"><rect x="${M.l}" y="0" width="${Math.max(0,w-M.l-M.r)}" height="4000"/></clipPath>`;
+// view: the hours [h0,h1] the plot's width stands for, or null for the whole day. id names the chart's clip path.
+function frame(w,H,lo,hi,step,unit,labels=true,view=null,id=''){const X=xScale(w,view,id),Y=v=>H-M.b-(v-lo)/(hi-lo)*(H-M.t-M.b);let s=ground(w,M.t,H-M.t-M.b)+X.def;
   s+=X.clip((unit==='°'?pumps():[]).map(([a,b,v])=>`<rect x="${X(a)}" y="${M.t}" width="${X(b)-X(a)}" height="${H-M.t-M.b}" fill="var(--shade)" fill-opacity="${(.25+.75*v).toFixed(2)}"/>`).join(''));
   const t=unit==='°',st=t&&S.unit==='C'?step/2:step,top=t?temp(hi):hi;
   for(let v=Math.ceil((t?temp(lo):lo)/st)*st;v<=top+1e-9;v+=st)s+=gridline(Y(t?fromTemp(v):v),w,+v.toFixed(2)+unit);
   return{X,Y,s:s+(labels?hours(X,H-7,w):'')}}
-const hours=(X,y,w)=>{let s='';if(X.view)return zoomTicks(X).map(h=>`<text x="${X(h)}" y="${y}" text-anchor="middle">${tickLabel(h)}</text>`).join('');for(let h=0;h<=24;h+=hourStep(w))s+=`<text x="${X(h)}" y="${y}" text-anchor="${h===24?'end':h?'middle':'start'}">${hr(h)}</text>`;return s};
+// A zoomed label at the right edge is moved in just far enough to be whole.
+const hours=(X,y,w)=>{let s='';if(X.view)return zoomTicks(X).map(h=>{const t=tickLabel(h);return`<text x="${Math.min(X(h),w-t.length*3.25)}" y="${y}" text-anchor="middle">${t}</text>`}).join('');for(let h=0;h<=24;h+=hourStep(w))s+=`<text x="${X(h)}" y="${y}" text-anchor="${h===24?'end':h?'middle':'start'}">${hr(h)}</text>`;return s};
 const path=(p,X,Y)=>{let s='',o=false;for(const[h,v]of p){if(v==null){o=false;continue}s+=(o?'L':'M')+X(h).toFixed(1)+' '+Y(v).toFixed(1);o=true}return s};
 const put=(e,w,H,s)=>{e.setAttribute('viewBox',`0 0 ${w} ${H}`);e.style.height=H+'px';markup(e,s)};
 const thr=(F,w)=>`<line x1="${M.l}" x2="${w-M.r}" y1="${F.Y(S.thr)}" y2="${F.Y(S.thr)}" stroke="var(--mut)" stroke-dasharray="5 4"/>`;
@@ -69,65 +76,80 @@ function ends(F,w,top,bottom){if(M.r<40)return'';const view=F.X.view,last=p=>vie
 const tip=$('tip'),show=(s,x,y)=>{tip.textContent=s;tip.hidden=false;const W=document.documentElement.clientWidth;tip.style.left=Math.max(6,Math.min(W-tip.offsetWidth-6,x+14))+'px';tip.style.top=Math.max(6,y+tip.offsetHeight+20>innerHeight?y-tip.offsetHeight-12:y+16)+'px'},hide=()=>{if(tip.hidden)return;tip.hidden=true;document.querySelectorAll('.x').forEach(e=>e.remove())};
 // One reader for every time-of-day chart: pointer or arrow keys choose an hour, say() gives the text.
 // A zoomed chart's reader stays in view. key may take a key press first, and start is where the reader was.
-function hover(e,scale,H,n,say,key,start){const mt=M.t,mb=M.b,x0=scale(0),x1=scale(24),X=h=>x0+h/24*(x1-x0); // this chart's own margins, for the pointer later
-  const v0=scale.view,lo=v0?Math.ceil(v0[0]*n/24-.5):0,hi=v0?Math.floor(v0[1]*n/24-.5):n-1,keep=i=>Math.max(lo,Math.min(hi,i));
-  let at=keep(start??(lo+hi+1)>>1);const go=(i,px,py)=>{if(e.busy)return;hide();at=keep(i);const h=(at+.5)*24/n,s=say(at,h);if(!s)return;const b=e.getBoundingClientRect(),c=document.createElementNS('http://www.w3.org/2000/svg','line');for(const[k,v]of Object.entries({class:'x',x1:X(h),x2:X(h),y1:mt,y2:H-mb,stroke:'var(--ink)','pointer-events':'none'}))c.setAttribute(k,v);e.append(c);show(s,px??b.left+X(h),py??b.top+40)};
-  e.onpointermove=e.onpointerdown=v=>{const x=v.clientX-e.getBoundingClientRect().left;go(Math.floor((x-X(0))/(X(24)-X(0))*n),v.clientX,v.clientY)};e.onpointerleave=v=>{if(v.pointerType!=='touch')hide()};e.onblur=hide;
+// col, for columns that are not equal parts of a day: where each is (x), which is at a place (at), and the first and last in view.
+function hover(e,scale,H,n,say,key,start,col){const mt=M.t,mb=M.b; // this chart's own margins, for the pointer later
+  if(!col){const x0=scale(0),x1=scale(24),v0=scale.view;col={x:i=>x0+(i+.5)/n*(x1-x0),at:x=>Math.floor((x-x0)/(x1-x0)*n),lo:v0?Math.ceil(v0[0]*n/24-.5):0,hi:v0?Math.floor(v0[1]*n/24-.5):n-1}}
+  const keep=i=>Math.max(col.lo,Math.min(col.hi,i));
+  let at=keep(start??(col.lo+col.hi+1)>>1);const go=(i,px,py)=>{if(e.busy)return;hide();at=keep(i);const h=(at+.5)*24/n,s=say(at,h);if(!s)return;const b=e.getBoundingClientRect(),x=col.x(at),c=document.createElementNS('http://www.w3.org/2000/svg','line');for(const[k,v]of Object.entries({class:'x',x1:x,x2:x,y1:mt,y2:H-mb,stroke:'var(--ink)','pointer-events':'none'}))c.setAttribute(k,v);e.append(c);show(s,px??b.left+x,py??b.top+40)};
+  e.onpointermove=e.onpointerdown=v=>{go(col.at(v.clientX-e.getBoundingClientRect().left),v.clientX,v.clientY)};e.onpointerleave=v=>{if(v.pointerType!=='touch')hide()};e.onblur=hide;
   e.reader=()=>at;e.read=go;
   e.onkeydown=v=>{if(key?.(v,at,n))return;const d={ArrowLeft:-1,ArrowRight:1}[v.key];if(d){v.preventDefault();go(at+d)}if(v.key==='Escape')hide()}}
-const range=()=>{let lo=S.thr,hi=S.thr;for(const d of Q.list)for(let i=d.i0;i<=d.i1;i++){if(D.l[i]<lo)lo=D.l[i];if(D.u[i]<lo)lo=D.u[i];if(D.u[i]>hi)hi=D.u[i];if(D.l[i]>hi)hi=D.l[i]}return[Math.floor(lo/10)*10-6,Math.ceil(hi/10)*10]};
+// The temperature scale, from all the selected dates whatever the window, worked out once for each Q.
+const range=()=>Q.range||=(()=>{let lo=S.thr,hi=S.thr;for(const d of Q.list)for(let i=d.i0;i<=d.i1;i++){if(D.l[i]<lo)lo=D.l[i];if(D.u[i]<lo)lo=D.u[i];if(D.u[i]>hi)hi=D.u[i];if(D.l[i]>hi)hi=D.l[i]}return[Math.floor(lo/10)*10-6,Math.ceil(hi/10)*10]})();
 const mixColor=c=>{const p=c==null?0:Math.max(0,Math.min(1,(c-S.thr+SPAN)/(2*SPAN)))*100;return p<50?`color-mix(in oklab,var(--hm) ${(p*2).toFixed(0)}%,var(--h0))`:`color-mix(in oklab,var(--h1) ${(p*2-100).toFixed(0)}%,var(--hm))`};
-function heat(){const e=$('heat'),w=e.clientWidth,n=Q.list.length,nb=n>90||w<520?24:48,rh=n>60?12:n>25?20:30,L=w<520?78:96,H=n*rh+26,X=h=>L+h/24*(w-L-4);
-  const cells=Q.list.map(d=>{const s=Array(nb).fill(0),c=Array(nb).fill(0);for(let i=d.i0;i<=d.i1;i++){const b=(D.t[i]-d.k)/DAY*nb|0;s[b]+=D.u[i];c[b]++}return s.map((v,i)=>c[i]?v/c[i]:null)});
+function heat(){const e=$('heat'),w=e.clientWidth,n=Q.list.length,view=Z.hours,fine=view&&view[1]-view[0]<=6+1e-9,nb=fine?144:n>90||w<520?24:48,rh=n>60?12:n>25?20:30,L=w<520?78:96,H=n*rh+26,X=xScale(w,view,'zclip-heat',L,4),[h0,h1]=view||[0,24];
+  const cells=(Q.cells||={})[nb]||=Q.list.map(d=>{const s=Array(nb).fill(0),c=Array(nb).fill(0);for(let i=d.i0;i<=d.i1;i++){const b=(D.t[i]-d.k)/DAY*nb|0;s[b]+=D.u[i];c[b]++}return s.map((v,i)=>c[i]?v/c[i]:null)});
   // The tank's scale, so a color means the same temperature everywhere and on every date range.
   $('r0').textContent=`${Math.round(temp(S.thr-SPAN))}${deg()} or colder`;$('r1').textContent=`${Math.round(temp(S.thr+SPAN))}${deg()} or hotter`;
-  let s='';const cw=X(24/nb)-X(0),every=rh<15?Math.ceil(16/rh):1;
-  cells.forEach((r,y)=>{if(y%every===0)s+=`<text x="0" y="${y*rh+rh/2+4}">${nice(Q.list[y].k)}</text>`;r.forEach((c,i)=>{s+=`<rect x="${X(i*24/nb).toFixed(1)}" y="${y*rh}" width="${(cw-1).toFixed(1)}" height="${rh-2}" ${c==null?'fill="none" stroke="var(--line)"':`style="fill:${mixColor(c)}"`}/>`})});
-  put(e,w,H,s+hours(X,H-7,w));e.style.cursor='pointer';
-  const hit=v=>{const b=e.getBoundingClientRect(),y=Math.floor((v.clientY-b.top)/rh),i=Math.floor((v.clientX-b.left-L)/cw);return y>=0&&y<n&&i<nb?[y,i]:null};
-  e.onpointermove=v=>{const p=hit(v);if(!p||p[1]<0)return hide();const c=cells[p[0]][p[1]];show(`${c==null?'Not logged':f1(temp(c))+deg()+' average at top'}\n${nice(Q.list[p[0]].k)}, ${clock(p[1]*24/nb)}`,v.clientX,v.clientY)};e.onpointerleave=hide;e.onclick=v=>{const p=hit(v);if(p)open(Q.list[p[0]].k)}}
-// Electricity on each calendar date, or in each week when the dates are too close together to tell apart.
+  let s='',body='';const cw=X(24/nb)-X(0),every=rh<15?Math.ceil(16/rh):1,first=Math.floor(h0*nb/24+1e-9),end=Math.ceil(h1*nb/24-1e-9);
+  cells.forEach((r,y)=>{if(y%every===0)s+=`<text x="0" y="${y*rh+rh/2+4}">${nice(Q.list[y].k)}</text>`;for(let i=first;i<end;i++){const c=r[i];body+=`<rect x="${X(i*24/nb).toFixed(1)}" y="${y*rh}" width="${(cw-1).toFixed(1)}" height="${rh-2}" ${c==null?'fill="none" stroke="var(--line)"':`style="fill:${mixColor(c)}"`}/>`}});
+  put(e,w,H,X.def+s+X.clip(body)+hours(X,H-7,w));e.style.cursor='pointer';e.plot={l:L,w:w-L-4,h:n*rh};
+  // i is -1 over the dates, which a click opens too.
+  const hit=v=>{const b=e.getBoundingClientRect(),y=Math.floor((v.clientY-b.top)/rh),x=v.clientX-b.left-L,i=x<0?-1:Math.floor((h0+x/(w-L-4)*(h1-h0))*nb/24);return y>=0&&y<n&&x<w-L-4?[y,i]:null};
+  e.onpointermove=v=>{if(e.busy)return;const p=hit(v);if(!p||p[1]<0)return hide();const c=cells[p[0]][p[1]];show(`${c==null?'Not logged':f1(temp(c))+deg()+' average at top'}\n${nice(Q.list[p[0]].k)}, ${clock(p[1]*24/nb)}`,v.clientX,v.clientY)};e.onpointerleave=e.onblur=hide;e.onclick=v=>{const p=hit(v);if(p)open(Q.list[p[0]].k)};
+  // No reader here: + and - zoom around the middle, and the arrows move a zoomed window by a quarter of its width.
+  e.onkeydown=v=>{if(zoomKey(e,v,0,1,()=>(h0+h1)/2))return;const d={ArrowLeft:-1,ArrowRight:1}[v.key];if(d&&view&&!gest&&!(v.ctrlKey||v.metaKey||v.altKey)){v.preventDefault();rezoom(e,zoomTo(h0+d*(h1-h0)/4,h1+d*(h1-h0)/4))}if(v.key==='Escape')hide()}}
+// Electricity on each calendar date, or in each week when the dates in view are too close together to tell apart.
 function byDate(){M.t=24;M.r=10;M.b=26;const e=$('eld'),w=e.clientWidth,H=Math.round(Math.max(220,Math.min(320,w*.18))),
-  first=Q.list[0].k,last=Q.list.at(-1).k,by=new Map(Q.list.map(d=>[d.k,d])),weeks=(w-M.l-M.r)/((last-first)/DAY+1)<4,cols=[];
+  first=Q.list[0].k,last=Q.list.at(-1).k,by=new Map(Q.list.map(d=>[d.k,d])),dom=DATES.dom(),view=DATES.get(),[from,to]=view||dom,x0=M.l,x1=w-M.r,weeks=(x1-x0)/(to-from)<4,X=xScale(w,view,'zclip-eld',M.l,M.r,dom),cols=[];
   for(let k=first;k<=last;k+=DAY){const monday=k-(dayOf(k)+6)%7*DAY,d=by.get(k);let c=cols.at(-1);
     if(!c||!weeks||c.monday!==monday)cols.push(c={k,monday,n:0,H:0,ph:0,pe:0});
     c.to=k;if(d){c.n++;for(const x of['H','ph','pe'])c[x]+=d[x]}}
-  const n=cols.length,place=(w-M.l-M.r)/n,bw=Math.min(48,place-(place>10?3:1)),mx=Math.max(1,...cols.map(c=>c.ph+c.pe)),
-    st=[.2,.5,1,2,5,10,20,50,100,200,500].find(v=>mx/v<=4)||1000,top=Math.ceil(mx/st)*st,y=v=>H-M.b-v/top*(H-M.t-M.b),mid=i=>M.l+(i+.5)*place,part=c=>!weeks&&c.n&&c.H<23;
-  let s=ground(w,M.t,H-M.t-M.b)+`<text x="0" y="12">kWh</text>`;for(let i=0;i*st<=top+1e-9;i++)s+=gridline(y(i*st),w,+(i*st).toFixed(1));
-  // Dates under the axis, every one that fits.
-  const every=Math.ceil(56/place);
-  cols.forEach((c,i)=>{const x=mid(i)-bw/2,y1=y(c.ph),y2=y(c.ph+c.pe);
-    if(c.n){s+=`<g${part(c)?' opacity=".45"':''}><rect x="${x}" y="${y1}" width="${bw}" height="${y(0)-y1}" fill="var(--cold)"/>${c.pe>mx*.001?`<rect x="${x}" y="${y2}" width="${bw}" height="${Math.max(1,y1-y2-1)}" fill="url(#hatch)"/>`:''}</g>`;
-      if(n<=14&&place>=34)s+=`<text x="${mid(i)}" y="${y2-5}" text-anchor="middle" style="fill:var(--ink)">${f1(c.ph+c.pe)}</text>`}
-    if(i%every===0&&mid(i)+22<=w)s+=`<text x="${mid(i)}" y="${H-7}" text-anchor="middle">${nice(c.k).slice(4)}</text>`});
+  // Columns sit on a date axis, a week's over its own dates, so a date stays under the finger. The scale is from all of them.
+  const n=cols.length,center=i=>(cols[i].k+cols[i].to)/DAY/2+.5,mid=i=>X(center(i)),place=i=>X(cols[i].to/DAY+1)-X(cols[i].k/DAY),mx=Math.max(1,...cols.map(c=>c.ph+c.pe)),
+    seen=cols.map((c,i)=>i).filter(i=>mid(i)>=x0&&mid(i)<=x1),st=[.2,.5,1,2,5,10,20,50,100,200,500].find(v=>mx/v<=4)||1000,top=Math.ceil(mx/st)*st,y=v=>H-M.b-v/top*(H-M.t-M.b),part=c=>!weeks&&c.n&&c.H<23;
+  let s=ground(w,M.t,H-M.t-M.b)+X.def+`<text x="0" y="12">kWh</text>`,body='',text='',named=-1e9;for(let i=0;i*st<=top+1e-9;i++)s+=gridline(y(i*st),w,+(i*st).toFixed(1));
+  cols.forEach((c,i)=>{const p=place(i),bw=Math.max(1,Math.min(48,p-(p>10?3:1))),x=mid(i)-bw/2,y1=y(c.ph),y2=y(c.ph+c.pe),inside=mid(i)>=x0&&mid(i)<=x1;
+    if(c.n){body+=`<g${part(c)?' opacity=".45"':''}><rect x="${x}" y="${y1}" width="${bw}" height="${y(0)-y1}" fill="var(--cold)"/>${c.pe>mx*.001?`<rect x="${x}" y="${y2}" width="${bw}" height="${Math.max(1,y1-y2-1)}" fill="url(#hatch)"/>`:''}</g>`;
+      if(inside&&seen.length<=14&&p>=34)text+=`<text x="${mid(i)}" y="${y2-5}" text-anchor="middle" style="fill:var(--ink)">${f1(c.ph+c.pe)}</text>`}
+    // Dates under the axis, every one that fits.
+    if(inside&&mid(i)-named>=56-1e-6&&mid(i)+22<=w){named=mid(i);text+=`<text x="${mid(i)}" y="${H-7}" text-anchor="middle">${nice(c.k).slice(4)}</text>`}});
   const rate=x=>f1(Q.H?x/Q.H*24:0);
   $('eldn').textContent=`Per 24 hours logged: heat pump ${rate(Q.ph)} kWh, heating element ${rate(Q.pe)} kWh. ${weeks?'Each column is a week, starting on Monday.':'Select a column to open that day.'}`;
   markup($('eldk'),`<span><i class="box cold"></i>Heat pump, or standby</span><span><i class="box hatch"></i>Heating element</span>${cols.some(part)?'<span><i class="box cold part"></i>Partly logged date</span>':''}`);
-  put(e,w,H,s);
+  put(e,w,H,s+X.clip(body)+text);e.plot={l:x0,w:x1-x0,h:H-M.b};
+  // The column holding a day number, for this drawing: a zoom can change weeks to days.
+  const holds=d=>{const i=cols.findIndex(c=>d<c.to/DAY+1);return i<0?n-1:i},colAt=x=>holds(from+(x-x0)/(x1-x0)*(to-from));e.indexAt=holds;
   let at=null;
-  hover(e,h=>M.l+h/24*(w-M.l-M.r),H,n,i=>{const c=cols[i];at=c;const name=weeks?`${nice(c.k)} to ${nice(c.to)}`:nice(c.k);
-    return c.n?`${name}\nHeat pump ${f1(c.ph)} kWh\nHeating element ${f1(c.pe)} kWh\nTotal ${f1(c.ph+c.pe)} kWh\n${weeks?`${count(c.n,'date')} logged, `:''}${f1(c.H)} hours logged`:`${name}\nNot logged`});
-  const pick=()=>{if(!weeks&&at?.n)open(at.k)},keys=e.onkeydown,x0=M.l,x1=w-M.r;
+  hover(e,null,H,n,i=>{const c=cols[i];at=c;e.readDay=center(i);const name=weeks?`${nice(c.k)} to ${nice(c.to)}`:nice(c.k);
+    return c.n?`${name}\nHeat pump ${f1(c.ph)} kWh\nHeating element ${f1(c.pe)} kWh\nTotal ${f1(c.ph+c.pe)} kWh\n${weeks?`${count(c.n,'date')} logged, `:''}${f1(c.H)} hours logged`:`${name}\nNot logged`},
+    (v,i)=>zoomKey(e,v,i,n,center,d=>e.indexAt(d)),e.readDay==null?undefined:holds(e.readDay),{x:mid,at:colAt,lo:seen[0]??0,hi:seen.at(-1)??n-1});
+  const pick=()=>{if(!weeks&&at?.n)open(at.k)},keys=e.onkeydown;
   e.onkeydown=v=>{if(v.key==='Enter'){v.preventDefault();hide();pick()}else keys(v)};
-  e.onclick=v=>{const i=Math.floor((v.clientX-e.getBoundingClientRect().left-x0)/(x1-x0)*n);if(cols[i]){at=cols[i];pick()}};
+  e.onclick=v=>{const x=v.clientX-e.getBoundingClientRect().left;if(x>=x0&&x<=x1){at=cols[colAt(x)];pick()}};
   e.style.cursor=weeks?'':'pointer'}
 // Temperatures and domestic hot water % as one stack, with the hour labels under the last of them.
-function typical(){M.t=36;M.r=narrow()?10:58;const pd=dhwOn();M.b=pd?8:26;
+// Each minute's value as [hour, value] points, with a break where more than 5 minutes are missing.
+const byMinute=a=>{const o=[];let k=-1;a.forEach((v,i)=>{if(v==null)return;if(k>=0&&i-k>5)o.push([0,null]);o.push([(i+.5)/60,v]);k=i});return o};
+function typChart(){M.t=36;M.r=narrow()?10:58;const pd=dhwOn();M.b=pd?8:26;
   PD=Q.typ.list.map(d=>d.k);
-  const e=$('typ'),w=e.clientWidth,H=Math.round(Math.max(346,Math.min(560,w*.28)))-26+M.b,[lo,hi]=range(),F=frame(w,H,lo,hi,10,'°',!pd),P=a=>{const o=[];let k=-1;a.forEach((v,i)=>{if(v==null)return;if(k>=0&&i-k>5)o.push([0,null]);o.push([(i+.5)/60,v]);k=i});return o};
+  const e=$('typ'),w=e.clientWidth,H=Math.round(Math.max(346,Math.min(560,w*.28)))-26+M.b,[lo,hi]=range(),F=frame(w,H,lo,hi,10,'°',!pd,Z.hours,'zclip-typ');
   PD=null;
-  const U=P(Q.u),L=P(Q.l),total=pd?H+PH+12:H;put(e,w,total,F.s+(pd?vlines(F.X,M.t,H-M.b-M.t,w):'')+band(Q.v,F.X)+thr(F,w)+ln(P(Q.c),F,'hot','stroke-dasharray="2 4" stroke-opacity=".8"')+ln(L,F,'cold')+ln(U,F,'hot')+ends(F,w,U,L)+(pd?pct(P(Q.g),F,w,H)+hours(F.X,total-6,w):''));
-  hover(e,F.X,pd?H+PH-12+M.b:H,1440,m=>{const i=[m,m-1,m+1,m-2,m+2].find(k=>Q.u[k]!=null)??m,t=v=>f1(temp(v))+deg();return Q.u[i]==null?`Not logged\n${clock(m/60)}`:`${clock(m/60)}\nTop ${t(Q.u[i])}\nBottom ${t(Q.l[i])}${dhwOn()&&Q.g[i]!=null?`\nDomestic hot water (DHW) ${Math.round(Q.g[i])}%`:''}${airOn()&&Q.a[i]!=null?`\nAmbient air ${t(Q.a[i])}`:''}\nColdest top ${t(Q.c[i])}${D.nomode?'':`\nUsual mode: ${MODES[Q.v[i]??0][0]}`}`});
-  M.r=10;M.b=26;const a=$('airt');a.style.display=airOn()?'':'none';if(airOn()){M.t=26;put(a,w,PH+24,air(P(Q.a),F,w,0)+hours(F.X,PH+17,w));hover(a,F.X,PH+14,1440,m=>{const i=[m,m-1,m+1,m-2,m+2].find(k=>Q.a[k]!=null);return i==null?`Not logged\n${clock(m/60)}`:`${clock(m/60)}\nAmbient air ${f1(temp(Q.a[i]))}${deg()}`})}}
+  const U=byMinute(Q.u),L=byMinute(Q.l),total=pd?H+PH+12:H,bottom=pd?H+PH-12+M.b:H;put(e,w,total,F.s+(pd?vlines(F.X,M.t,H-M.b-M.t,w):'')+band(Q.v,F.X)+thr(F,w)+F.X.clip(ln(byMinute(Q.c),F,'hot','stroke-dasharray="2 4" stroke-opacity=".8"')+ln(L,F,'cold')+ln(U,F,'hot'))+ends(F,w,U,L)+(pd?pct(byMinute(Q.g),F,w,H)+hours(F.X,total-6,w):''));
+  e.plot={l:M.l,w:w-M.l-M.r,h:bottom-M.b};
+  hover(e,F.X,bottom,1440,m=>{const i=[m,m-1,m+1,m-2,m+2].find(k=>Q.u[k]!=null)??m,t=v=>f1(temp(v))+deg();return Q.u[i]==null?`Not logged\n${clock(m/60)}`:`${clock(m/60)}\nTop ${t(Q.u[i])}\nBottom ${t(Q.l[i])}${dhwOn()&&Q.g[i]!=null?`\nDomestic hot water (DHW) ${Math.round(Q.g[i])}%`:''}${airOn()&&Q.a[i]!=null?`\nAmbient air ${t(Q.a[i])}`:''}\nColdest top ${t(Q.c[i])}${D.nomode?'':`\nUsual mode: ${MODES[Q.v[i]??0][0]}`}`},hourKey(e),e.reader?.())}
+// The ambient air chart below them. It has no row of its own: the one above When hot water is used serves both.
+function airChart(){M.r=10;M.b=26;const a=$('airt');a.style.display=airOn()?'':'none';if(!airOn())return;
+  M.t=26;const w=$('typ').clientWidth,X=xScale(w,Z.hours,'zclip-airt');put(a,w,PH+24,X.def+air(byMinute(Q.a),{X},w,0)+hours(X,PH+17,w));a.plot={l:M.l,w:w-M.l-M.r,h:PH};
+  hover(a,X,PH+14,1440,m=>{const i=[m,m-1,m+1,m-2,m+2].find(k=>Q.a[k]!=null);return i==null?`Not logged\n${clock(m/60)}`:`${clock(m/60)}\nAmbient air ${f1(temp(Q.a[i]))}${deg()}`},hourKey(a),a.reader?.())}
 function power(){M.t=14;const sum=S.pw==='kwh',e=$('kwh'),w=e.clientWidth,H=Math.round(Math.max(280,Math.min(440,w*.22))),T=Q.typ,n=T.list.length;
   // Average kW: energy in a 10-minute slot divided by the time logged in it. Total kWh: the energy itself, added up over the selected dates.
-  const A=tenMin(sum,T),tot=A.map(a=>a?a[0]+a[1]:0),mx=Math.max(sum?.05:.5,...tot),st=[.01,.02,.05,.1,.2,.5,1,2,5,10,20,50].find(v=>mx/v<=6)||100,F=frame(w,H,0,mx*1.12,st,''),dp=v=>v.toFixed(mx<1?2:1);let s=F.s+bars(A,F,F.Y,mx);
-  // Label only the highest bar of each separate peak.
-  const done=[];[...tot.keys()].sort((p,q)=>tot[q]-tot[p]).forEach(i=>{if(done.length<3&&tot[i]>mx*.45&&done.every(k=>Math.abs(k-i)>12)){done.push(i);s+=`<text x="${F.X((i+.5)/6)}" y="${F.Y(tot[i])-5}" text-anchor="middle" style="fill:var(--ink)">${dp(tot[i])}</text>`}});
+  const A=tenMin(sum,T),tot=A.map(a=>a?a[0]+a[1]:0),mx=Math.max(sum?.05:.5,...tot),st=[.01,.02,.05,.1,.2,.5,1,2,5,10,20,50].find(v=>mx/v<=6)||100,F=frame(w,H,0,mx*1.12,st,'',true,Z.hours,'zclip-kwh'),dp=v=>v.toFixed(mx<1?2:1),[h0,h1]=Z.hours||[0,24],x=h=>Z.hours?Math.max(M.l+16,Math.min(w-M.r-16,F.X(h))):F.X(h);let s=F.s+F.X.clip(bars(A,F,F.Y,mx));
+  // Label only the highest bar of each separate peak, of those in view.
+  const done=[];[...tot.keys()].filter(i=>(i+.5)/6>=h0&&(i+.5)/6<=h1).sort((p,q)=>tot[q]-tot[p]).forEach(i=>{if(done.length<3&&tot[i]>mx*.45&&done.every(k=>Math.abs(k-i)>12)){done.push(i);s+=`<text x="${x((i+.5)/6)}" y="${F.Y(tot[i])-5}" text-anchor="middle" style="fill:var(--ink)">${dp(tot[i])}</text>`}});
   $('pn').textContent=(sum?`Electricity used in each 10 minutes of the day, added up over ${T.kind!=='all'?groupDates():n===1?'the selected date':`the ${n} selected dates`}. All the bars together make ${f1(T.list.reduce((x,d)=>x+d.hp+d.el,0))} kWh.`:`Average power while logged, for each 10 minutes of the day${T.kind!=='all'?`, across ${groupDates()}`:n===1?'':`, across the ${n} selected dates`}.`)+' The heat pump and the heating element are both included.';
   document.querySelectorAll('#pw button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.p===(sum?'kwh':'kw')));
-  put(e,w,H,s);hover(e,F.X,H,144,i=>{if(!A[i])return`Not logged\n${clock(i/6)}`;const u=sum?'kWh':'kW',v=x=>x.toFixed(sum?3:2);return`${clock(i/6)}–${clock((i+1)/6)}\n${v(tot[i])} ${u} ${sum?'total':'average'}\nHeat pump alone ${v(A[i][0])}\nWhile heating element ran ${v(A[i][1])}`})}
+  put(e,w,H,s);e.plot={l:M.l,w:w-M.l-M.r,h:H-M.b};hover(e,F.X,H,144,i=>{if(!A[i])return`Not logged\n${clock(i/6)}`;const u=sum?'kWh':'kW',v=x=>x.toFixed(sum?3:2);return`${clock(i/6)}–${clock((i+1)/6)}\n${v(tot[i])} ${u} ${sum?'total':'average'}\nHeat pump alone ${v(A[i][0])}\nWhile heating element ran ${v(A[i][1])}`},hourKey(e),e.reader?.())}
 // The dates in view under Typical day, in words.
 const groupName=()=>Q.typ.kind==='we'?'weekend date':'weekday';
 const groupDates=()=>{const n=Q.typ.list.length;return`the ${n===1?'one':n} ${groupName()}${n===1?'':'s'} selected`};
@@ -149,7 +171,7 @@ function hpSection(){let why='';HP=null;
   else{const[A,B]=dates(),steps=D.heat.filter(o=>o.t>=A&&o.t<B);
     if(Q.a1<Q.a0)why='These readings have no ambient air temperature, so there is nothing to compare with.';
     else if(!steps.length)why='No such 10 minutes in the selected dates.';
-    else HP={steps,ranges:heatRanges(steps)}}
+    else HP={steps,ranges:heatRanges(steps),air:steps.reduce(([a,b],s)=>[Math.min(a,s.air),Math.max(b,s.air)],[Infinity,-Infinity])}}
   $('hpe').textContent=why;$('hpe').hidden=!why;$('hpc').hidden=!HP;if(HP)HPC.forEach((c,i)=>hpDraw(i))}
 const hpWords=k=>{const{lo,hi,bounds}=HP.ranges,n=v=>temp(v).toFixed(delta(hi-lo)<5?1:0);return`${k?`Range ${k} of 5`:'All'}, ${n(k?bounds[k-1]:lo)}–${n(k?bounds[k]:hi)}${deg()}`};
 // Round gridlines around lo to hi, in at most n steps.
@@ -159,33 +181,44 @@ function hpDraw(i){const c=HPC[i],k=hpAt[i],{steps,ranges}=HP,e=$('hps'+i),words
   const w=e.clientWidth,H=Math.round(Math.max(270,Math.min(380,w*.55))),keep=[M.l,M.r];M.l=44;M.r=16;const top=30,bot=46,
     // The axes hold every step of the selected dates, so the ranges compare fairly.
     ext=f=>steps.reduce(([a,b],s)=>{const v=f(s);return[Math.min(a,v),Math.max(b,v)]},[Infinity,-Infinity]),
-    xa=roundAxis(...ext(s=>temp(s.air)),w<420?5:8),ya=roundAxis(...ext(s=>c.show(s[c.key])),5),
-    X=v=>M.l+(v-xa.lo)/(xa.hi-xa.lo)*(w-M.l-M.r),Y=v=>H-bot-(v-ya.lo)/(ya.hi-ya.lo)*(H-top-bot),px=s=>X(temp(s.air)),py=s=>Y(c.show(s[c.key]));
+    xa=airAxis(w),ya=roundAxis(...ext(s=>c.show(s[c.key])),5),view=AIRS.get(e),[va,vb]=view?view.map(temp):[xa.lo,xa.hi],
+    across=view?roundAxis(va,vb,w<420?5:8).at.filter(v=>v>=va-1e-6&&v<=vb+1e-6):xa.at,clip=d=>view?`<g clip-path="url(#hpclip${i})">${d}</g>`:d,
+    X=v=>M.l+(v-va)/(vb-va)*(w-M.l-M.r),Y=v=>H-bot-(v-ya.lo)/(ya.hi-ya.lo)*(H-top-bot),px=s=>X(temp(s.air)),py=s=>Y(c.show(s[c.key]));
   let s=ground(w,top,H-top-bot)+`<text x="0" y="14" style="fill:var(--ink)">${c.title()}</text>`;
   for(const v of ya.at)s+=gridline(Y(v),w,v);
   if(!i&&ya.lo<0)s+=`<line x1="${M.l}" x2="${w-M.r}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--edge)" stroke-width="1.5"/>`;
-  for(const v of xa.at)s+=`<line x1="${X(v)}" x2="${X(v)}" y1="${top}" y2="${H-bot}" stroke="var(--line)"/><text x="${X(v)}" y="${H-bot+18}" text-anchor="middle">${v}°</text>`;
+  for(const v of across)s+=`<line x1="${X(v)}" x2="${X(v)}" y1="${top}" y2="${H-bot}" stroke="var(--line)"/><text x="${view?Math.min(X(v),w-(String(v).length+1)*3.5):X(v)}" y="${H-bot+18}" text-anchor="middle">${v}°</text>`;
   s+=`<text x="${(M.l+w-M.r)/2}" y="${H-6}" text-anchor="middle" style="fill:var(--ink)">Ambient air temperature, ${deg()}</text>`;
   const dots=[];let faint='',full='';
   for(const o of steps){const x=px(o),y=py(o),d=`M${x.toFixed(1)} ${y.toFixed(1)}h0`;if(inRange(o,k,ranges)){full+=d;dots.push({o,x,y})}else faint+=d}
   const dot=(d,color,width,op)=>d?`<path d="${d}" fill="none" stroke="var(--${color})" stroke-width="${width}" stroke-linecap="round" stroke-opacity="${op}"/>`:'';
-  s+=dot(faint,'mut',5,.18)+dot(full,'cold',6,.6);
+  const box=`<clipPath id="hpclip${i}"><rect x="${M.l}" y="${top}" width="${Math.max(0,w-M.l-M.r)}" height="${H-top-bot}"/></clipPath>`;
+  s+=box+clip(dot(faint,'mut',5,.18)+dot(full,'cold',6,.6));
   const pts=dots.map(p=>p.o),T=trendOf(pts,c.key),n=pts.length,days=new Set(pts.map(o=>iso(o.t))).size;
   if(T){const[a,b]=pts.reduce(([a,b],o)=>[Math.min(a,o.air),Math.max(b,o.air)],[Infinity,-Infinity]);
-    s+=`<clipPath id="hpclip${i}"><rect x="${M.l}" y="${top}" width="${Math.max(0,w-M.l-M.r)}" height="${H-top-bot}"/></clipPath><line clip-path="url(#hpclip${i})" x1="${X(temp(a))}" y1="${Y(c.show(T.at(a)))}" x2="${X(temp(b))}" y2="${Y(c.show(T.at(b)))}" stroke="var(--ink)" stroke-width="2.5"/>`}
+    s+=`<line clip-path="url(#hpclip${i})" x1="${X(temp(a))}" y1="${Y(c.show(T.at(a)))}" x2="${X(temp(b))}" y2="${Y(c.show(T.at(b)))}" stroke="var(--ink)" stroke-width="2.5"/>`}
   let text=n?`${count(n,'dot')} on ${count(days,'date')}`:'No dots in this range.';
   if(T){const v=c.show(T.slope*fromDelta(10)),size=Math.abs(v).toFixed(c.places);text+=`. Warmer air by 10${deg()} ${+size?`went with ${c.say(size,v>0)}`:'made no clear difference'}.`}
   else if(n)text+=n<20||days<3?': too few for a trend.':'. The air temperature varied too little for a trend.';
-  $('hpt'+i).textContent=text;put(e,w,H,s);e.setAttribute('aria-label',`${c.title()} against ambient air temperature. ${words}. ${text}`);[M.l,M.r]=keep;
+  $('hpt'+i).textContent=text;put(e,w,H,s);e.setAttribute('aria-label',`${c.title()} against ambient air temperature. ${words}. ${text}`);
+  e.plot={l:M.l,w:w-M.l-M.r,y:top,h:H-top-bot};const left=M.l-.5,right=w-M.r+.5,inside=p=>!view||(p.x>=left&&p.x<=right);[M.l,M.r]=keep;
   // The nearest dot of the chosen range, by pointer; the arrow keys step through them from cold air to warm.
-  dots.sort((p,q)=>p.o.air-q.o.air||p.o.t-q.o.t);let at=-1;
-  const read=(j,cx,cy)=>{hide();const p=dots[j];if(!p)return;at=j;const o=p.o,b=e.getBoundingClientRect(),ring=document.createElementNS('http://www.w3.org/2000/svg','circle');
+  dots.sort((p,q)=>p.o.air-q.o.air||p.o.t-q.o.t);
+  // The dot being read is remembered by its time, not its place in the list, across redraws.
+  const now_=()=>dots.findIndex(p=>p.o.t===e.dot);
+  const read=(j,cx,cy)=>{if(e.busy)return;hide();const p=dots[j];if(!p)return;const o=p.o;e.dot=o.t;const b=e.getBoundingClientRect(),ring=document.createElementNS('http://www.w3.org/2000/svg','circle');
     for(const[a,v]of Object.entries({class:'x',cx:p.x,cy:p.y,r:6,fill:'none',stroke:'var(--ink)','stroke-width':2,'pointer-events':'none'}))ring.setAttribute(a,v);e.append(ring);
     show(`${nice(o.t)}, ${clock(o.t%DAY/36e5)}\nBottom at the start ${f1(temp(o.low))}${deg()}\nRise ${f1(delta(o.rise))}${deg()} in 10 min\n${o.kw.toFixed(2)} kW\nAmbient air ${f1(temp(o.air))}${deg()}`,cx??b.left+p.x,cy??b.top+p.y)};
   // A tap also reads on click: the chart that had the focus hides the tip as it loses it, after pointerdown.
-  e.onpointermove=e.onpointerdown=e.onclick=v=>{const b=e.getBoundingClientRect(),x=v.clientX-b.left,y=v.clientY-b.top;let best=-1,near2=24*24;dots.forEach((p,j)=>{const d=(p.x-x)**2+(p.y-y)**2;if(d<=near2){near2=d;best=j}});if(best<0)return hide();read(best,v.clientX,v.clientY)};
+  e.onpointermove=e.onpointerdown=e.onclick=v=>{const b=e.getBoundingClientRect(),x=v.clientX-b.left,y=v.clientY-b.top;let best=-1,near2=24*24;dots.forEach((p,j)=>{const d=(p.x-x)**2+(p.y-y)**2;if(d<=near2&&inside(p)){near2=d;best=j}});if(best<0)return hide();read(best,v.clientX,v.clientY)};e.read=read;
   e.onpointerleave=v=>{if(v.pointerType!=='touch')hide()};e.onblur=hide;
-  e.onkeydown=v=>{const d={ArrowLeft:-1,ArrowRight:1}[v.key];if(d){v.preventDefault();read(at<0?(d>0?0:dots.length-1):Math.max(0,Math.min(dots.length-1,at+d)))}if(v.key==='Escape')hide()}}
+  e.onkeydown=v=>{const at=now_(),mid=fromTemp((va+vb)/2);if(zoomKey(e,v,0,1,()=>tip.hidden||at<0?mid:dots[at].o.air,()=>at))return;
+    const d={ArrowLeft:-1,ArrowRight:1}[v.key];if(v.key==='Escape')hide();if(!d||!dots.length)return;v.preventDefault();
+    // With none read yet, start at the edge of the window; past it, the window follows.
+    let j=at<0?(d>0?dots.findIndex(inside):dots.findLastIndex(inside)):Math.max(0,Math.min(dots.length-1,at+d));if(j<0)j=d>0?0:dots.length-1;
+    if(view&&!inside(dots[j])&&!gest){rezoom(e,panTo(view,dots[j].o.air,AIRS.dom(e),2));e.read(j)}else read(j)}}
+// The air axis holds every step of the selected dates.
+const airAxis=w=>roundAxis(temp(HP.air[0]),temp(HP.air[1]),w<420?5:8);
 // A finger that starts on a slider and then scrolls the page has already moved it, so pointercancel puts it back.
 HPC.forEach((c,i)=>{const r=$('hpr'+i),set=v=>{hpAt[i]=v;hide();if(HP)hpDraw(i)};let was=0;
   r.oninput=()=>set(+r.value);r.onpointerdown=()=>{was=hpAt[i]};r.onpointercancel=()=>{r.value=was;set(was)}});
@@ -193,19 +226,29 @@ HPC.forEach((c,i)=>{const r=$('hpr'+i),set=v=>{hpAt[i]=v;hide();if(HP)hpDraw(i)}
 const slots=F=>{const b=F.X(1/6)-F.X(0);return[b,b>4?1:b>2?.5:0]};
 const biggest=u=>[...u].sort((p,q)=>q.F-p.F).slice(0,25).sort((p,q)=>p.t0-q.t0);
 const lasted=o=>Math.round((o.t1-o.t0)/6e4);
+// The gallons of a use that counts, for the hover text.
+const galText=o=>{const g=isUse(o)?gallons(o):null;return g==null?'':`, about ${Math.round(g)} gal`};
+// The note under each table of uses.
+function useNote(id,on){const e=$(id),t='Gallons and flow are estimates of the hot water leaving the tank, not the flow at the tap, where cold water is mixed in.'+(tankSize()==null?' Enter your tank size in Settings to see them.':'');e.hidden=!on;if(e.textContent!==t)e.textContent=t}
 // more: cells that go before Certainty.
-const useRow=(o,more='')=>`<tr><td><button data-k="${Math.floor(o.t0/DAY)*DAY}">${nice(o.t0)}</button></td><td>${clock(o.t0%DAY/36e5)}</td><td>${clock(o.t1%DAY/36e5)}</td><td>${lasted(o)}</td><td>${sizeOf(o)}</td><td>${Math.round(delta(o.F))}</td><td>${o.d0===o.d0&&o.d1===o.d1?`${Math.round(o.d0-o.d1)} (${Math.round(o.d0)} to ${Math.round(o.d1)})`:'–'}</td>${more}<td>${sure[o.kind]}</td></tr>`;
+const useRow=(o,more='')=>{const g=gallons(o),q=flowOf(o);return`<tr><td><button data-k="${Math.floor(o.t0/DAY)*DAY}">${nice(o.t0)}</button></td><td>${clock(o.t0%DAY/36e5)}</td><td>${clock(o.t1%DAY/36e5)}</td><td>${lasted(o)}</td><td>${sizeOf(o)}</td><td>${Math.round(delta(o.F))}</td><td>${o.d0===o.d0&&o.d1===o.d1?`${Math.round(o.d0-o.d1)} (${Math.round(o.d0)} to ${Math.round(o.d1)})`:'–'}</td><td>${g==null?'–':Math.round(g)}</td><td>${q==null?'–':f1(q)}</td>${more}<td>${sure[o.kind]}</td></tr>`};
 const found=u=>`${u.length} found. Oldest first.${u.length>25?` Showing the 25 largest of ${u.length}.`:''}`;
-function useByHour(){M.t=10;const[A,B]=dates(),x=D.uses.filter(o=>o.t0>=A&&o.t0<B),u=x.filter(isUse),T_=Q.typ,hh=T_.hh,inView=u.filter(o=>T_.days.includes(dayOf(o.t0))),a=Array(144).fill(0),c=Array(144).fill(0);
+// The selected dates' uses, all of them and those that count, and the latter on the days of the week in view.
+function usesShown(){const[A,B]=dates(),x=D.uses.filter(o=>o.t0>=A&&o.t0<B),u=x.filter(isUse);return{x,u,inView:u.filter(o=>Q.typ.days.includes(dayOf(o.t0)))}}
+function useChart(){M.t=10;const{inView}=usesShown(),hh=Q.typ.hh,a=Array(144).fill(0),c=Array(144).fill(0);
   // Each 10-minute slot is divided by the time logged in it, so gaps in the log do not hide use. A long use is spread over the slots it covers.
   for(const o of inView)for(const[t,F]of o.p){const g=(t%DAY)/6e5|0;(o.kind==='use'?a:c)[g]+=F/Math.max(1/12,hh[g])}const T=[...a,...c].reduce((p,q)=>p+q,0)||1,pa=a.map(v=>v/T*100),pc=c.map(v=>v/T*100),mx=Math.max(1,...pa.map((v,i)=>v+pc[i]));
-  const e=$('use'),w=e.clientWidth,H=Math.round(Math.max(180,Math.min(260,w*.14))),F=frame(w,H,0,mx*1.12,mx>20?10:mx>8?5:mx>3?2:1,'%'),[bw,gap]=slots(F);let s=F.s;
+  const e=$('use'),w=e.clientWidth,H=Math.round(Math.max(180,Math.min(260,w*.14))),F=frame(w,H,0,mx*1.12,mx>20?10:mx>8?5:mx>3?2:1,'%',true,Z.hours,'zclip-use'),[bw,gap]=slots(F);let s='';
   for(let i=0;i<144;i++){const X=F.X(i/6)+gap/2,W=bw-gap,y1=F.Y(pa[i]),y2=F.Y(pa[i]+pc[i]);if(pa[i])s+=`<rect x="${X}" y="${y1}" width="${W}" height="${F.Y(0)-y1}" fill="var(--cold)"/>`;if(pc[i])s+=`<rect x="${X}" y="${y2}" width="${W}" height="${Math.max(1,y1-y2-(pa[i]?1:0))}" fill="var(--mut)"/>`}
-  put(e,w,H,s);hover(e,F.X,H,144,i=>hh[i]<.01?`Not logged\n${clock(i/6)}`:`${clock(i/6)}–${clock((i+1)/6)}\n${f1(pa[i]+pc[i])}% of estimated use\n${inView.filter(o=>o.p.some(([t])=>((t%DAY)/6e5|0)===i)).length} found at this time`);
+  put(e,w,H,F.s+F.X.clip(s));e.plot={l:M.l,w:w-M.l-M.r,h:H-M.b};hover(e,F.X,H,144,i=>hh[i]<.01?`Not logged\n${clock(i/6)}`:`${clock(i/6)}–${clock((i+1)/6)}\n${f1(pa[i]+pc[i])}% of estimated use\n${inView.filter(o=>o.p.some(([t])=>((t%DAY)/6e5|0)===i)).length} found at this time`,hourKey(e),e.reader?.())}
+function useByHour(){useChart();const{x,u,inView}=usesShown(),T_=Q.typ;
   const kn=k=>x.filter(o=>o.kind===k).length,out=[[kn('pump'),'recirculation pump starts'],[kn('timer'),'drops that repeat at the same time most days'],[S.only?kn('maybe'):0,'less certain drops']].filter(v=>v[0]).map(v=>v.join(' '));
   $('un').textContent=D.pending?working:`The heater does not measure flow, and small uses such as hand washing are missed. ${u.length} uses found in the selected dates.${T_.kind==='all'?'':` The chart of when hot water is used shows only the ${inView.length} that started on a ${T_.kind==='we'?'weekend day':'weekday'}.`}${out.length?` Left out: ${out.join(', ')}.`:''} You can tune this under Settings.`;
+  useTable()}
+// The table under History's charts, apart from them so a new tank size or calibration redraws just this.
+function useTable(){const[A,B]=dates(),u=D.uses.filter(o=>o.t0>=A&&o.t0<B&&isUse(o));
   $('uo').textContent=D.pending?working:!u.length?'None found in the selected dates.':found(u);
-  $('ub').innerHTML=biggest(u).map(o=>useRow(o)).join('')}
+  $('ub').innerHTML=biggest(u).map(o=>useRow(o)).join('');useNote('ug',u.length>0&&!D.pending)}
 // Marks on a day chart: a tinted column with L, M or S for use, P for a pump start, T for a drop that repeats daily.
 const marks=(us,k,X,H)=>{let s='',last=-99;const[from,to]=shown(X),z=!!X.view;for(const o of us){if(o.kind==='maybe'&&S.only)continue;let a=Math.max(from,X(Math.max(0,(o.t0-k)/36e5)));const b=Math.min(to,X(Math.min(24,(o.t1-k)/36e5)));if(z&&b<=a)continue;const w=Math.max(4,b-a);if(z)a=Math.min(a,to-w);const x=z?Math.max(from+5,Math.min(to-5,a+w/2)):a+w/2,tm=o.kind==='timer'||o.kind==='pump',c=tm?'var(--mut)':'var(--cold)';
     s+=`<rect x="${a}" y="${M.t}" width="${w}" height="${H-M.b-M.t}" fill="${c}" fill-opacity="${tm?.08:o.kind==='use'?.2:.11}"/><rect x="${a}" y="${M.t}" width="${w}" height="4" fill="${c}"/>`;if(x-last>11){s+=`<text x="${x}" y="${M.t+17}" text-anchor="middle" style="fill:var(--ink);font-weight:600">${o.kind==='pump'?'P':tm?'T':sizeOf(o)[0]}</text>`;last=x}}return s};
@@ -217,9 +260,9 @@ const dayH=w=>Math.round(Math.max(276,Math.min(460,w*.26)));
 const mainH=(w,plan)=>dayH(w)-26+lane()+(plan?28:0),totalH=(H,n)=>H+(n?n*PH+12:18);
 const tall=()=>totalH(mainH($('days').clientWidth,SC&&!D.nomode),dhwOn()+airOn());
 // Draws one day from full readings. X is D itself, or for long ranges that day read on its own.
-// power adds a panel of that day's electricity, from Q, whose selection must be that date.
-function oneDay(e,d,R,X=D,power=false){const plan=SC&&!D.nomode?SC.day[new Date(d.k).getUTCDay()]:null,srv=!!plan&&SC.src==='srv';M.t=plan?64:36;M.b=lane();M.r=narrow()?power?32:10:58;PD=[d.k];const left=M.l;M.l=Math.max(left,narrow()?66:100); // room for the row names
-  const w=e.clientWidth,H=mainH(w,plan),F=frame(w,H,R[0]-2,R[1],R[1]-R[0]>50?20:10,'°',false,power?zoom:null),N=720,b=Array.from({length:N},()=>null);
+// view: the hours to show, or null. power adds a panel of that day's electricity, from Q, whose selection must be that date.
+function oneDay(e,d,R,X=D,view=null,power=false){const plan=SC&&!D.nomode?SC.day[new Date(d.k).getUTCDay()]:null,srv=!!plan&&SC.src==='srv';M.t=plan?64:36;M.b=lane();M.r=narrow()?power?32:10:58;PD=[d.k];const left=M.l;M.l=Math.max(left,narrow()?66:100); // room for the row names
+  const w=e.clientWidth,H=mainH(w,plan),F=frame(w,H,R[0]-2,R[1],R[1]-R[0]>50?20:10,'°',false,view,'zclip-'+e.id),N=720,b=Array.from({length:N},()=>null);
   for(let i=d.i0;i<=d.i1;i++){const k=(X.t[i]-d.k)/DAY*N|0,o=b[k]||(b[k]={u:0,l:0,g:0,a:0,n:0,w:0,f:0,s:0});o.u+=X.u[i];o.l+=X.l[i];o.g+=X.pc[i];o.a+=X.am[i];o.w+=X.w[i];o.n++;o.f|=X.f[i];if(X.f[i]&4)o.s++;o.m=X.m[i]}
   const mo=b.map((o,i)=>(o||b[i-1]||b[i+1])?.m??null);
   // The running total: what was used up to each reading, and up to the end of each 2-minute step for the hover text.
@@ -240,26 +283,32 @@ function oneDay(e,d,R,X=D,power=false){const plan=SC&&!D.nomode?SC.day[new Date(
   const panels=[dhw&&(y=>pct(line('g'),F,w,y)),A&&(y=>elec(A,run,F,w,y)),airy&&(y=>air(line('a'),F,w,y))].filter(Boolean),total=totalH(H,panels.length);
   const clip=F.X.clip;
   put(e,w,total,F.s+vlines(F.X,M.t,H-6-M.t,w)+(plan?band(mo,F.X,4,'Ran')+band(plan,F.X,27,srv?'Plan':'Usual')+clip(diff.map(([a,b])=>`<rect x="${F.X(a/30)}" y="50" width="${F.X(b/30)-F.X(a/30)}" height="5" fill="var(--hot)"/>`).join('')):band(mo,F.X))+clip(S.use?marks(us,d.k,F.X,H):'')+thr(F,w)+clip(use+strip(1,'var(--cold)',y0+row[2])+strip(2,'url(#hatch)',y0+row[1]))+names+clip(ln(L,F,'cold')+ln(U,F,'hot'))+ends(F,w,U,L)+panels.map((f,i)=>f(H+i*PH)).join('')+hours(F.X,total-6,w));
-  if(power)e.plot={l:M.l,w:w-M.l-M.r,h:total-24};
+  e.plot={l:M.l,w:w-M.l-M.r,h:total-24};e.view=String(view);
   PD=null;
-  hover(e,F.X,total-24+M.b,N,(i,h)=>{const o=b[i]||b[i-1]||b[i+1],t=v=>f1(temp(v))+deg(),z=S.use&&us.find(q=>(isUse(q)||q.kind!=='maybe')&&d.k+h*36e5>=q.t0-12e4&&d.k+h*36e5<=q.t1+12e4),zt=z?(z.kind==='timer'?'Repeats daily, likely automatic':z.kind==='pump'?'Recirculation pump start':`${sizeOf(z)} use, ${sure[z.kind].toLowerCase()}`)+` (${Math.round(delta(z.F))}${deg()} drop${z.pump&&z.kind!=='pump'?' beyond the recirculation pump start':''})\n`:'';if(!o)return`Not logged\n${clock(h)}`;
+  hover(e,F.X,total-24+M.b,N,(i,h)=>{const o=b[i]||b[i-1]||b[i+1],t=v=>f1(temp(v))+deg(),z=S.use&&us.find(q=>(isUse(q)||q.kind!=='maybe')&&d.k+h*36e5>=q.t0-12e4&&d.k+h*36e5<=q.t1+12e4),zt=z?(z.kind==='timer'?'Repeats daily, likely automatic':z.kind==='pump'?'Recirculation pump start':`${sizeOf(z)} use, ${sure[z.kind].toLowerCase()}`)+` (${Math.round(delta(z.F))}${deg()} drop${z.pump&&z.kind!=='pump'?' beyond the recirculation pump start':''}${galText(z)})\n`:'';if(!o)return`Not logged\n${clock(h)}`;
     const on=o.f&2?'heating element on':o.f&1?'heat pump on':'',k=A&&A[h*6|0],electricity=(k?`${(k[0]+k[1]).toFixed(2)} kW average over 10 min\nHeat pump alone ${k[0].toFixed(2)} kW\nWhile heating element ran ${k[1].toFixed(2)} kW${on&&`\n${on[0].toUpperCase()+on.slice(1)}`}`:`${Math.round(o.w/o.n)} W${on&&', '+on}`)+(soFar[i]!=null?`\nTotal so far ${f1(soFar[i])} kWh`:'');
-    return`${zt}${clock(h)}\nTop ${t(o.u/o.n)}\nBottom ${t(o.l/o.n)}${dhw&&o.g===o.g?`\nDomestic hot water (DHW) ${Math.round(o.g/o.n)}%`:''}${airy&&o.a===o.a?`\nAmbient air ${t(o.a/o.n)}`:''}${stops.filter(q=>Math.abs(q.t-d.k-h*36e5)<3e5).map(q=>`\nHeat pump stopped. ${q.why}`).join('')}\n${electricity}${o.s?`\nHot water in use${o.s<o.n?' (on and off)':''}`:''}${X.nomode?'':`\nMode: ${MODES[o.m][0]}${plan&&o.m!==plan[i]?`\n${srv?'Scheduled':'Usually'}: ${MODES[plan[i]][0]}`:''}`}`},power?zoomKey:null,power?e.reader?.():undefined);M.b=26;M.r=10;M.l=left}
+    return`${zt}${clock(h)}\nTop ${t(o.u/o.n)}\nBottom ${t(o.l/o.n)}${dhw&&o.g===o.g?`\nDomestic hot water (DHW) ${Math.round(o.g/o.n)}%`:''}${airy&&o.a===o.a?`\nAmbient air ${t(o.a/o.n)}`:''}${stops.filter(q=>Math.abs(q.t-d.k-h*36e5)<3e5).map(q=>`\nHeat pump stopped. ${q.why}`).join('')}\n${electricity}${o.s?`\nHot water in use${o.s<o.n?' (on and off)':''}`:''}${X.nomode?'':`\nMode: ${MODES[o.m][0]}${plan&&o.m!==plan[i]?`\n${srv?'Scheduled':'Usually'}: ${MODES[plan[i]][0]}`:''}`}`},e.zoomer?hourKey(e):null,e.zoomer?e.reader?.():undefined);M.b=26;M.r=10;M.l=left}
 let io=null,by=new Map(),RG=null;
 // brief: only what the figures shown beside the chart do not already say.
 const about=(d,brief)=>{const s=D.stops.filter(o=>o.t>=d.k&&o.t<d.k+DAY);return`${f1(d.H)} h logged.${brief?'':` Lowest top ${f1(temp(d.min))}${deg()} at ${clock((d.mt-d.k)/36e5)}. ${f1(d.hp+d.el)} kWh, ${f1(d.el)} with the heating element.`}${s.map((o,i)=>`${i?';':' Heat pump stopped'} ${clock(o.t%DAY/36e5)} (${o.why.replace(/^./,c=>c.toLowerCase())})`).join('')}${s.length?'.':''}`};
 // One day of a long range, read in full when it scrolls into view.
-async function fullDay(e,d){const me=turn;let X;try{X=got.get(iso(d.k))||fullCache.get(iso(d.k));if(!X){X=await loadDay(iso(d.k));fullCache.set(iso(d.k),X);if(fullCache.size>12)fullCache.delete(fullCache.keys().next().value)}}catch{by.set(e,d);io?.observe(e);return}
-  if(me!==turn||!e.isConnected||!X)return;oneDay(e,{k:d.k,i0:0,i1:X.t.length-1},RG,X)}
-const fullCache=new Map();
-function drawDay(e,d){D.coarse?fullDay(e,d):oneDay(e,d,RG)}
+async function fullDay(e,d){const me=turn,x=iso(d.k);let X=got.get(x);if(!X&&(X=fullCache.get(x))){fullCache.delete(x);fullCache.set(x,X)}
+  try{X||=await fullRead(x)}catch{by.set(e,d);io?.observe(e);return}
+  if(me!==turn||!e.isConnected||!X)return;oneDay(e,{k:d.k,i0:0,i1:X.t.length-1},RG,X,Z.hours)}
+// The 12 days used last are kept, and a day already on its way is not asked for again.
+const fullCache=new Map(),fetching=new Map();
+function fullRead(x){let p=fetching.get(x);if(p)return p;
+  p=loadDay(x).then(X=>{if(fetching.get(x)===p){fullCache.set(x,X);if(fullCache.size>12)fullCache.delete(fullCache.keys().next().value)}return X}).finally(()=>{if(fetching.get(x)===p)fetching.delete(x)});
+  fetching.set(x,p);return p}
+const forget=x=>{fullCache.delete(x);fetching.delete(x)};
+function drawDay(e,d){D.coarse?fullDay(e,d):oneDay(e,d,RG,D,Z.hours)}
 function byDay(){const L=[...Q.list].reverse(); // newest first
   const box=$('days');RG=range();
-  if(auto&&[...box.children].map(e=>e.id).join()===L.map(d=>'d-'+iso(d.k)).join()){L.forEach((d,i)=>{const[,p,v]=box.children[i].children,was=p.dataset.t;p.dataset.t=about(d);by.set(v,d);if(!v.childElementCount){p.textContent=p.dataset.t;v.style.height=tall()+'px'}else if(!D.coarse||was!==p.dataset.t)drawDay(v,d)});return}
+  if(auto&&[...box.children].map(e=>e.id).join()===L.map(d=>'d-'+iso(d.k)).join()){L.forEach((d,i)=>{const[,,p,v]=box.children[i].children,was=p.dataset.t;p.dataset.t=about(d);by.set(v,d);if(!v.childElementCount){p.textContent=p.dataset.t;v.style.height=tall()+'px'}else if(!D.coarse||was!==p.dataset.t||v.view!==String(Z.hours))drawDay(v,d)});rows();return}
   io?.disconnect();by=new Map();
-  box.innerHTML=L.map(d=>`<article id="d-${iso(d.k)}"><h3>${nice(d.k)}</h3><p data-t="${esc(about(d))}">${esc(about(d))}</p><svg tabindex="0" role="img" aria-label="Tank temperatures on ${nice(d.k)}"></svg></article>`).join('');
+  box.innerHTML=L.map(d=>`<article id="d-${iso(d.k)}"><h3>${nice(d.k)}</h3><p data-t="${esc(about(d))}">${esc(about(d))}</p><svg id="v-${iso(d.k)}" tabindex="0" role="img" aria-label="Tank temperatures on ${nice(d.k)}"></svg></article>`).join('');
   io=new IntersectionObserver(es=>es.forEach(x=>{if(x.isIntersecting){io.unobserve(x.target);drawDay(x.target,by.get(x.target))}}),{rootMargin:'500px'});
-  box.querySelectorAll('svg').forEach((s,i)=>{s.style.height=tall()+'px';by.set(s,L[i]);io.observe(s)})}
+  box.querySelectorAll('svg').forEach((s,i)=>{zrow(s,BYDAY,s.previousElementSibling);s.style.height=tall()+'px';by.set(s,L[i]);io.observe(s)});rows()}
 const open=k=>{S.view='day';render();$('d-'+iso(k))?.scrollIntoView({block:'start'})};
 
 /* ---------- the tank ---------- */
@@ -333,7 +382,9 @@ function nowState(){const ps=(LIST||[]).slice(-7).map(x=>got.get(x)).filter(Bool
 /* ---------- paging ---------- */
 const dayList=()=>LIST;
 const near=dir=>{const L=dayList(),one=S.from===S.to;return dir<0?L.filter(x=>one?x<S.from:x<=S.to).at(-1):L.find(x=>x>S.to)};
-function page(dir){const x=near(dir);if(!x)return;S.from=S.to=x;S.n=x===dayList().at(-1)?1:null;go()}
+// The zooms along dates and air belong to the dates chosen; the hours are kept, to compare the same ones across days.
+const unzoomDates=()=>{Z.dates=Z.air=null};
+function page(dir){const x=near(dir);if(!x)return;unzoomDates();S.from=S.to=x;S.n=x===dayList().at(-1)?1:null;go()}
 
 /* ---------- page ---------- */
 const keyLine=(cls,t)=>`<span><i class="line ${cls}"></i>${t}</span>`;
@@ -354,7 +405,7 @@ const planned=()=>SC?Q.list.map(d=>SC.day[new Date(d.k).getUTCDay()]):[];
 const nowKey=pr=>modeKey(planned())+(narrow()?tankLines()+lowLine():'')+pumpKey(pr)+`<span><i class="box cold"></i>Heat pump alone, or standby</span><span><i class="box hatch"></i>While the heating element runs</span>`+keyLine('ink','Running total, kWh');
 const dayKey=pr=>modeKey(planned())+tankLines()+lowLine()+pumpKey(pr)+(D.use?`<span><i class="box inkbox"></i>Heater’s Hot Water Use signal (faint means on and off)</span>`:'')+`<span><i class="box hatch"></i>Heating element on</span><span><i class="box cold"></i>Heat pump on</span>`;
 // Temperature fields, with their limits and steps in °F as the page has them. diff: a difference between two temperatures.
-const FIELD=Object.fromEntries(['thr','uMin','uFast','uBot','uPump'].map(k=>[k,{diff:k!=='thr',places:k==='uFast'?2:1,min:+$(k).min,max:+$(k).max,step:+$(k).step}]));
+const FIELD=Object.fromEntries(['thr','cold','uMin','uFast','uBot','uPump'].map(k=>[k,{diff:k!=='thr'&&k!=='cold',places:k==='uFast'?2:1,min:+$(k).min,max:+$(k).max,step:+$(k).step}]));
 const fieldValue=(k,v)=>FIELD[k]?+(FIELD[k].diff?delta(v):temp(v)).toFixed(FIELD[k].places):v;
 // Sets a field's value, limits and step for the chosen unit, with a step that the value shown fits.
 function setField(k){const e=$(k),f=FIELD[k],v=fieldValue(k,S[k]);
@@ -366,7 +417,8 @@ function typed(k){const e=$(k),f=FIELD[k],v=+e.value;
 // The controls show the saved settings. A field being typed in is left alone.
 function syncControls(){
   for(const i of['from','to'])if(document.activeElement!==$(i)||!auto)$(i).value=S[i];
-  for(const k of['thr',...Object.keys(DET)])if(document.activeElement!==$(k))setField(k);
+  for(const k of['thr','cold',...Object.keys(DET)])if(document.activeElement!==$(k))setField(k);
+  showEstimates();
   for(const e of document.querySelectorAll('.u'))e.textContent=deg();
   for(const e of document.querySelectorAll('[data-temp]'))e.textContent=degrees(+e.dataset.temp);
   document.querySelectorAll('#unit button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.u===S.unit));
@@ -375,8 +427,9 @@ function syncControls(){
   const X=N?N.data:D,np=!S.runs.length;$('pon').checked=S.pon&&!np;$('pon').disabled=$('uPump').disabled=np;$('ponn').textContent=np?'Add a recirculation pump run to use this.':'';$('uPumph').textContent=np?'Only used when recirculation pump runs are entered.':'Taken off any drop at the start of a recirculation pump run. What is left counts as use if it is big enough. 0 turns this off.';$('uon').checked=S.use;$('tim').checked=S.tim;$('only').checked=S.only;$('dhw').checked=S.dhw&&!(X&&X.nodhw);$('dhw').disabled=!!(X&&X.nodhw);$('aon').checked=S.air;
   $('an').textContent=!X||X.am.some(v=>v===v)?'':'The loaded days have no ambient air temperature.';$('gn').textContent=X&&X.nodhw?'These readings have no domestic hot water (DHW) %.':''}
 function render(){
-  save();if(!D||tab!=='history')return;
-  drawnW=document.body.clientWidth;hide();M.l=leftM();M.r=10;M.b=26;nowState();$('prev').disabled=!near(-1);$('next').disabled=!near(1);$('pgl').textContent=S.from===S.to?nice(Date.parse(S.from)):`${nice(Date.parse(S.from)).slice(4)} – ${nice(Date.parse(S.to)).slice(4)}`;calc();exact();const pr=pumps();PD=Q.typ.list.map(d=>d.k);const prTyp=pumps();PD=null;
+  save();if(!D||tab!=='history'||hold(render))return;
+  renders++;
+  drawnW=document.body.clientWidth;hide();M.l=leftM();M.r=10;M.b=26;nowState();$('prev').disabled=!near(-1);$('next').disabled=!near(1);$('pgl').textContent=S.from===S.to?nice(Date.parse(S.from)):`${nice(Date.parse(S.from)).slice(4)} – ${nice(Date.parse(S.to)).slice(4)}`;calc();exact();if(Z.dates&&Q.list.length&&(Z.dates[0]<Q.list[0].k/DAY||Z.dates[1]>Q.list.at(-1).k/DAY+1))Z.dates=null;const pr=pumps();PD=Q.typ.list.map(d=>d.k);const prTyp=pumps();PD=null;
   syncControls();
   document.querySelectorAll('#view button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===S.view));
   quickRanges();
@@ -394,10 +447,10 @@ function render(){
   markup($('k1'),modeKey()+tankLines()+keyLine('dot','Coldest top logged')+lowLine()+pumpKey(prTyp,prTyp.some(x=>x[2]<1)?' (lighter where only some days have them)':''));
   const kind=Q.typ.kind;$('typk').hidden=!Q.typ.both;document.querySelectorAll('#typk button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.t===kind));
   $('tn').textContent=`The middle reading across ${kind==='all'?'the selected dates':`${groupDates()} (${dayRange(Q.typ.days)})`}, minute by minute.`;
-  heat();byDate();typical();useByHour();power();hpSection();stopTable();
+  heat();byDate();typChart();airChart();useByHour();power();hpSection();stopTable();rows();
   markup($('mb'),Q.mh.map((h,i)=>[h,i]).filter(x=>x[0]>0).sort((a,b)=>b[0]-a[0]).map(([h,i])=>`<tr><td><i class="dot" data-bg="${i}"></i>${MODES[i][0]}</td><td>${f1(h)}</td><td>${h/Q.H<.005?'under 1':Math.round(h/Q.H*100)}%</td><td>${f1(Q.mk[i])}</td><td>${f1(Q.me[i])}</td></tr>`).join(''));$('tl').textContent=`Hours below ${degrees(S.thr)}`;
   $('tb').innerHTML=Q.list.map(d=>`<tr><td><button data-k="${d.k}">${nice(d.k)}</button></td>${[d.H,temp(d.min),d.low,d.ph,d.pe,d.hp+d.el].map(x=>`<td>${f1(x)}</td>`).join('')}</tr>`).join('')}
-function load(d,keep){D=d;const[a,b]=bounds();for(const i of['from','to']){$(i).min=a;$(i).max=b}
+function load(d,keep){const me=turn;if(hold(()=>{if(me===turn)load(d,keep)}))return;D=d;const[a,b]=bounds();for(const i of['from','to']){$(i).min=a;$(i).max=b}
   if(!keep||!S.from||S.from>b||S.to<a||S.from>S.to){S.to=b;S.from=iso(Math.max(Date.parse(a),Date.parse(b)-6*DAY))}
   if(D.coarse){D.stops=[];D.uses=[];D.heat=[];D.pending=true;useLast();setSchedLong();render();if(D.partial){$('work').hidden=false;$('workp').value=D.partial[0]/D.partial[1];$('workt').textContent=`Loading readings: ${D.partial[0]} of ${D.partial[1]} days`}else if(tab==='history')scan();else hstale=true} // worked out when History is in view
   else{stopScan();D.stops=findStops();D.uses=findUses();D.heat=heatSteps(D,D.uses);setSched();render()}}
@@ -451,8 +504,9 @@ async function scan(){const me=++scanN,d=D,from=S.from,to=S.to;scanStop?.abort()
   try{show_(0,d.range.length);
     if(!SRV){const ps=[];for(const x of d.range.slice(-14)){ps.push(await loadDay(x,0,ab.signal));if(!alive())return}learned=joinDays(ps.filter(Boolean),d.days);setSchedLong()}
     const r=await longScan({days:d.range,from,to,load:x=>loadDay(x,0,ab.signal),cache:scans,key:scanKey(),mark:x=>marksOf.get(x)||'',progress:show_,alive});
-    if(!r||!alive())return;$('work').hidden=true;lastDone={id:d.range.join()+from+to,r};
-    if(D===d){Object.assign(D,{stops:r.stops,uses:r.uses,heat:r.heat,totals:r,pending:false});seen='';const was=auto;auto=true;try{render()}finally{auto=was}}}
+    if(!r||!alive())return;lastDone={id:d.range.join()+from+to,r};
+    const done=()=>{if(!alive())return;$('work').hidden=true;if(D!==d)return;Object.assign(D,{stops:r.stops,uses:r.uses,heat:r.heat,totals:r,pending:false});seen='';const was=auto;auto=true;try{render()}finally{auto=was}};
+    if(!hold(done))done()}
   catch(e){if(alive()){$('work').hidden=false;$('workt').textContent=`Could not finish working out uses and stops: ${e.message} Trying again shortly.`;setTimeout(()=>{if(alive())scan()},EVERY)}}}
 
 /* ---------- refreshing ---------- */
@@ -475,8 +529,8 @@ async function fresh(){
   const news=await readSched(),list=await listDays();if(!list)return false;
   const old=LIST.at(-1),b=list.at(-1),t=await latest(b),z=b+t.length+t.slice(-200);
   if(z===size&&LIST.length===list.length&&N&&!(wantH&&!D)){if(!news)return false;analyse(N.data);return D||true}
-  take(b,t);coarse.delete(b);fullCache.delete(b);marksOf.set(b,z);
-  if(old&&old!==b){for(const x of list)if(x>=old&&x!==b){got.set(x,await loadDay(x));coarse.delete(x);fullCache.delete(x);marksOf.set(x,z)}if(S.n!=null)place(list)}
+  take(b,t);coarse.delete(b);forget(b);marksOf.set(b,z);
+  if(old&&old!==b){for(const x of list)if(x>=old&&x!==b){got.set(x,await loadDay(x));coarse.delete(x);forget(x);marksOf.set(x,z)}if(S.n!=null)place(list)}
   LIST=list;await loadNow();const d=wantH?await daysFor(list):true;size=z;return d}
 const footer=()=>{$('src').textContent=`${LIST.length} day${LIST.length===1?'':'s'} of readings, ${bounds().map(x=>nice(Date.parse(x))).join(' to ')}. Checks for new readings every 10 seconds.`};
 const EVERY=1e4; // every 10 seconds: look for new readings and redraw only when there are some
@@ -489,6 +543,7 @@ async function tick(){if(busy||document.hidden)return;
     say('');
     if(!LIST){$('say').textContent=$('sst').textContent='No readings yet';$('sas').textContent='';$('asof').textContent='The collector has not saved anything. Run “nwp500 status” on the computer that logs. This page checks again every 10 seconds.'}
     else nowState();
+    if(N)readHeater(); // for the tank size; not awaited, so it delays nothing
     $('live').textContent=''}
   catch(e){const why_=e instanceof TypeError?'The server did not answer.':e.message;
     if(LIST){$('live').textContent=`${why_} Last tried ${new Date().toLocaleTimeString()}. Still trying every 10 seconds.`;say(`${why_} The charts show the last readings received.`)}
@@ -497,7 +552,7 @@ async function tick(){if(busy||document.hidden)return;
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)tick()});
 
 /* ---------- controls ---------- */
-for(const i of['from','to'])$(i).onchange=e=>{const v=e.target.value;if(!LIST||!v){e.target.value=S[i];return}S[i]=v;S.n=null;if(S.from>S.to)S[i==='from'?'to':'from']=v;go()};
+for(const i of['from','to'])$(i).onchange=e=>{const v=e.target.value;if(!LIST||!v){e.target.value=S[i];return}unzoomDates();S[i]=v;S.n=null;if(S.from>S.to)S[i==='from'?'to':'from']=v;go()};
 // After a setting changes: work out again what depends on it, then redraw the tab in view. History redraws all of
 // itself when it is next in view.
 function apply(recompute){save();drawnW=0;if(N)analyse(N.data);
@@ -516,78 +571,138 @@ function runRows(){$('runs').innerHTML=S.runs.map((r,i)=>`<div class="run" role=
 $('runs').onchange=e=>{const{i,f}=e.target.dataset;if(f&&S.runs[i]){if(!e.target.value){e.target.value=S.runs[i][f];return}S.runs[i][f]=e.target.value;redo()}};
 $('runs').onclick=e=>{const b=e.target.closest('button');if(!b)return;const r=S.runs[b.dataset.i];if(b.dataset.x){S.runs.splice(+b.dataset.i,1);runRows();$('radd').focus()}else{const w=+b.dataset.w;r.d=r.d.includes(w)?r.d.filter(v=>v!==w):[...r.d,w];b.setAttribute('aria-pressed',r.d.includes(w))}redo()};
 $('radd').onclick=()=>{S.runs.push({a:'12:00',b:'13:00',d:[0,1,2,3,4,5,6]});runRows();$('runs').lastElementChild.querySelector('input').focus();redo()};
-$('pre').onclick=e=>{if(!LIST)return;if(e.target.id==='yest'){S.n=null;S.from=S.to=yesterday();return go()}const n=e.target.dataset.n;if(n==null)return;const[a,b]=bounds().map(x=>Date.parse(x));S.n=+n;S.to=iso(b);S.from=iso(+n?Math.max(a,b-(n-1)*DAY):a);go()};
-$('prev').onclick=()=>LIST&&page(-1);$('next').onclick=()=>LIST&&page(1);$('pw').onclick=e=>{if(e.target.dataset.p){S.pw=e.target.dataset.p;D&&render()}};$('typk').onclick=e=>{if(e.target.dataset.t){S.typ=e.target.dataset.t;D&&render()}};$('view').onclick=e=>{if(e.target.dataset.v){S.view=e.target.dataset.v;D&&render()}};$('wb').onclick=$('ub').onclick=$('tb').onclick=e=>{const k=e.target.closest('button')?.dataset.k;if(k)open(+k)};
+$('pre').onclick=e=>{if(!LIST)return;if(e.target.id==='yest'){unzoomDates();S.n=null;S.from=S.to=yesterday();return go()}const n=e.target.dataset.n;if(n==null)return;const[a,b]=bounds().map(x=>Date.parse(x));unzoomDates();S.n=+n;S.to=iso(b);S.from=iso(+n?Math.max(a,b-(n-1)*DAY):a);go()};
+$('prev').onclick=()=>LIST&&page(-1);$('next').onclick=()=>LIST&&page(1);$('pw').onclick=e=>{if(e.target.dataset.p){S.pw=e.target.dataset.p;D&&render()}};$('typk').onclick=e=>{if(e.target.dataset.t){S.typ=e.target.dataset.t;D&&render()}};$('view').onclick=e=>{if(e.target.dataset.v){endGesture();S.view=e.target.dataset.v;D&&render()}};
+// A date in a table opens all of its day: the use or stop may be outside the hours zoomed to.
+$('wb').onclick=$('ub').onclick=$('tb').onclick=e=>{const k=e.target.closest('button')?.dataset.k;if(k){Z.hours=null;open(+k)}};
 $('whenb').onclick=()=>{const on=document.body.classList.toggle('whenopen');$('whenb').setAttribute('aria-expanded',on)};
 
 /* ---------- Now and Settings: one day, drawn the way History > By day draws it ---------- */
 // Runs f with the selection set to one date of the newest days, then puts History's own selection back.
 function onDay(k,f){const keep=[D,Q,SC,S.from,S.to];D=N.data;SC=N.sc;S.from=S.to=iso(k);M.l=leftM();M.r=10;M.b=26;
   try{calc();return f(Q.list[0])}finally{[D,Q,SC,S.from,S.to]=keep}}
-function dayChart(id,d,brief,lead='',power=false){const e=$(id),p=e.previousElementSibling;p.dataset.t=lead+about(d,brief);oneDay(e,d,range(),D,power);e.setAttribute('aria-label',`Tank temperatures on ${nice(d.k)}`)}
+function dayChart(id,d,brief,lead='',power=false){const e=$(id),p=e.previousElementSibling;p.dataset.t=lead+about(d,brief);oneDay(e,d,range(),D,power?zoom:null,power);e.setAttribute('aria-label',`Tank temperatures on ${nice(d.k)}`)}
 const nowDay=()=>Math.floor(N.data.last/DAY)*DAY;
 const nowChart=(d,k=nowDay())=>dayChart('tchart',d,true,k===todayK()?'':`${nice(k)}. `,true);
 function drawToday(){$('sofar').hidden=$('tbox').hidden=$('tusec').hidden=!N;if(!N)return;const k=nowDay(),now_=todayK();
   if(k!==zoomDay){zoom=null;zoomDay=k;chart.reader=null} // the zoom belongs to the day it was made on
-  onDay(k,d=>{const tot=d.hp+d.el,u=D.uses.filter(o=>o.t0>=d.k&&o.t0<d.k+DAY&&isUse(o));
+  onDay(k,d=>{const tot=d.hp+d.el;
     $('h-today').textContent=k===now_?'So far today':nice(k);$('h-tu').textContent=k===now_?'Hot water uses today':`Hot water uses on ${nice(k)}`;
     $('tk').innerHTML=[[`Below ${degrees(S.thr)}`,f1(d.low)+' h'],['Lowest top',f1(temp(d.min))+deg(),clock(d.mt%DAY/36e5)],['Electricity',f1(tot)+' kWh'],['Used with the heating element on',(tot?Math.round(d.el/tot*100):0)+'%']].map(([a,b,c])=>`<div><dt>${a}</dt><dd>${b}${c?`<small>${c}</small>`:''}</dd></div>`).join('');
     markup($('tkey'),nowKey(pumps()));
-    if(gest)gest.held=true;else nowChart(d,k); // a drag or pinch in progress keeps its chart, and draws it when it ends
-    $('tuo').textContent=u.length?found(u):'None found so far.';$('tuw').hidden=$('tur').hidden=!u.length;
-    $('tur').textContent=`Recovery time is how long after the use stopped until the average tank temperature was back within ${+delta(1).toFixed(1)}${deg()} of where it was before.`;
-    $('tub').innerHTML=biggest(u).map(o=>useRow(o,`<td class="wrap">${recoveryText(recovery(D,o,D.uses))}</td>`)).join('')});
+    if(gest)gest.held=true;else nowChart(d,k)}); // a drag or pinch in progress keeps its chart, and draws it when it ends
+  todayTable();
   if(!gest)zoomBar()}
+// Apart from the chart, so a new tank size redraws just this.
+function todayTable(){const k=nowDay(),X=N.data,u=X.uses.filter(o=>o.t0>=k&&o.t0<k+DAY&&isUse(o));
+  $('tuo').textContent=u.length?found(u):'None found so far.';$('tuw').hidden=$('tur').hidden=!u.length;useNote('tug',u.length>0);
+  $('tur').textContent=`Recovery time is how long after the use stopped until the average tank temperature was back within ${+delta(1).toFixed(1)}${deg()} of where it was before.`;
+  $('tub').innerHTML=biggest(u).map(o=>useRow(o,`<td class="wrap">${recoveryText(recovery(X,o,X.uses))}</td>`)).join('')}
 
-/* ---------- zoom, on Now's chart ---------- */
-// gest is the drag or pinch in progress. chart.busy holds the reader back during one, and until the last finger is up.
+/* ---------- zoom ---------- */
+// One set of controls for every chart that zooms. A chart's zoomer says how: its window (get, set), the range and
+// smallest width it can show (dom, least), a window in words, and how to redraw it (draw) and what goes with it (done).
 const chart=$('tchart');
-let zoom=null,zoomDay=null,gest=null,frameAsked=0;
-function zoomBar(){const on=!!zoom,text=on?`Showing ${clock(zoom[0])} to ${clock(zoom[1])}`:'';$('zhint').hidden=on;$('zr').hidden=!on;if($('zs').textContent!==text)$('zs').textContent=text}
-const redrawChart=()=>{if(N&&tab==='now')onDay(nowDay(),d=>nowChart(d))};
-const rezoom=view=>{zoom=view;hide();redrawChart();zoomBar()};
-function zoomKey(v,at,n){if(v.ctrlKey||v.metaKey||v.altKey||gest)return false;const k=v.key;
-  if(k==='+'||k==='='||k==='-'){v.preventDefault();const read=!tip.hidden;rezoom(zoomAt(zoom,(at+.5)*24/n,k==='-'?2:.5));if(read)chart.read(at);return true}
-  if(k==='0'||(k==='Escape'&&tip.hidden)){if(!zoom)return false;v.preventDefault();rezoom(null);return true}
-  const to=at+({ArrowLeft:-1,ArrowRight:1}[k]||0),h=(to+.5)*24/n;
-  if(!zoom||to===at||to<0||to>=n||(h>=zoom[0]&&h<=zoom[1]))return false;
-  v.preventDefault();rezoom(panTo(zoom,h));chart.read(to);return true}
-$('zr').onclick=()=>{rezoom(null);chart.focus({preventScroll:true})};
+let zoom=null,zoomDay=null,frameAsked=0,swiped=false;
+// The row above a chart: the hint, or the window with the button that goes back.
+function barState(e){const o=e.zoomer,d=o.dom(e);if(!d)return;const v=o.get(e),b=e.zrow,text=v?`Showing ${o.words(v)}`:'',s=b.querySelector('.zs');
+  b.querySelector('.zhint').hidden=!!v||d[1]-d[0]<=o.least;b.querySelector('.zr').hidden=!v;if(s.textContent!==text)s.textContent=text}
+const rows=()=>{for(const e of document.querySelectorAll('#p-history svg.zoom'))barState(e)};
+const rezoom=(e,view)=>{const o=e.zoomer;o.set(view);hide();o.draw(e);o.done(e);o.say?.(e)};
+// A key on a focused chart. at of n is where its reader is, pos gives a reading's place along the axis, and index the
+// reading at a place once redrawn.
+function zoomKey(e,v,at,n,pos,index){if(v.ctrlKey||v.metaKey||v.altKey||gest)return false;const k=v.key,o=e.zoomer,view=o.get(e),dom=o.dom(e),fit=x=>o.fit?o.fit(x,dom):x;
+  if(k==='+'||k==='='||k==='-'){v.preventDefault();const read=!tip.hidden,h=pos(at);rezoom(e,fit(zoomAt(view,h,k==='-'?2:.5,dom,o.least)));if(read)e.read?.(index(h));return true}
+  if(k==='0'||(k==='Escape'&&tip.hidden)){if(!view)return false;v.preventDefault();rezoom(e,null);return true}
+  const to=at+({ArrowLeft:-1,ArrowRight:1}[k]||0);if(!view||to===at||to<0||to>=n)return false;
+  const h=pos(to);if(h>=view[0]&&h<=view[1])return false;
+  v.preventDefault();rezoom(e,fit(panTo(view,h,dom,o.least)));e.read(index(h));return true}
+// For a chart read along the hours of a day.
+const hourKey=e=>(v,at,n)=>zoomKey(e,v,at,n,i=>(i+.5)*24/n,h=>Math.round(h*n/24-.5));
 // A screen position as a share of the plot's width.
-const share=v=>(new DOMPoint(v.clientX,v.clientY).matrixTransform(chart.getScreenCTM().inverse()).x-chart.plot.l)/chart.plot.w;
-// Ends the gesture, zooms to view unless the day changed under it, and draws what was held back.
-function settle(view){const same=gest.day===zoomDay;gest=null;rezoom(view!==undefined&&same?view:zoom)}
-const hourAt=f=>{const[a,b]=gest.view;return a+Math.max(0,Math.min(1,f))*(b-a)};
-function dropDrag(){if(gest?.kind!=='drag')return;const moved=gest.moved;chart.busy=false;if(moved)settle();else{gest=null;redrawChart()}}
-// Mouse or pen: dragging sideways picks the hours to show. Under 6 px it is a click, which only reads the chart.
-chart.addEventListener('pointerdown',v=>{if(gest||chart.busy||v.pointerType==='touch'||v.button!==0||!v.isPrimary||!chart.plot)return;const f=share(v);if(f<0||f>1)return;
-  gest={kind:'drag',id:v.pointerId,x:v.clientX,f,view:zoom||[0,24],day:zoomDay,moved:false};chart.setPointerCapture(v.pointerId)});
-chart.addEventListener('pointermove',v=>{if(gest?.kind!=='drag'||v.pointerId!==gest.id||(!gest.moved&&Math.abs(v.clientX-gest.x)<6))return;
-  if(!gest.moved){gest.moved=chart.busy=true;hide()}
-  let band=chart.querySelector('.zb');
-  if(!band){band=document.createElementNS('http://www.w3.org/2000/svg','rect');for(const[k,x]of Object.entries({class:'zb',y:0,height:chart.plot.h,fill:'var(--ink)','fill-opacity':.14,stroke:'var(--ink)','stroke-opacity':.55}))band.setAttribute(k,x);chart.append(band)}
-  const[a,b]=[gest.f,share(v)].map(f=>Math.max(0,Math.min(1,f))).sort((p,q)=>p-q);
-  band.setAttribute('x',chart.plot.l+a*chart.plot.w);band.setAttribute('width',(b-a)*chart.plot.w);show(`${clock(hourAt(a))} to ${clock(hourAt(b))}`,v.clientX,v.clientY)});
-chart.addEventListener('pointerup',v=>{if(gest?.kind!=='drag'||v.pointerId!==gest.id)return;
-  if(gest.moved&&Math.abs(v.clientX-gest.x)>=6){chart.busy=false;settle(zoomTo(hourAt(gest.f),hourAt(share(v))))}
-  else if(gest.moved)dropDrag();
-  else{const{held}=gest;gest=null;if(held){hide();redrawChart();zoomBar()}}});
-for(const type of['pointercancel','lostpointercapture'])chart.addEventListener(type,v=>{if(v.pointerId===gest?.id)dropDrag()});
+const share=(e,v)=>(new DOMPoint(v.clientX,v.clientY).matrixTransform(e.getScreenCTM().inverse()).x-e.plot.l)/e.plot.w;
+const along=f=>{const[a,b]=gest.view;return a+Math.max(0,Math.min(1,f))*(b-a)};
+// The window a drag from a to b gives. span widens them first, to whole dates.
+const dragged=(o,a,b,dom)=>{const v=zoomTo(...(o.span?.(a,b)||[a,b]),dom,o.least);return o.fit?o.fit(v,dom):v};
+// What would replace a History chart under a gesture waits for its end, and then runs with auto as it was.
+function hold(f){if(!gest||gest.el===chart)return false;const was=auto;gest.queue.push(()=>{const now_=auto;auto=was;try{f()}finally{auto=now_}});return true}
+const release=g=>{for(const f of g.queue)f()};
+// Ends the gesture, zooms to view unless Now's day changed under it, and draws what was held back.
+function settle(view){const g=gest,e=g.el,o=e.zoomer,news=view!==undefined||g.kind==='pinch';gest=null;hide();
+  if(view!==undefined&&g.day===o.stamp?.())o.set(view);
+  const was=renders;release(g);if(renders===was){o.draw(e);o.done(e)} // a full redraw has already drawn them
+  if(news)o.say?.(e)}
+function dropDrag(){if(gest?.kind!=='drag')return;const g=gest,e=g.el;e.busy=false;if(g.moved)settle();else{gest=null;e.zoomer.draw(e);release(g)}}
+const endGesture=()=>{if(gest?.kind==='pinch')settle();else dropDrag()};
+function zoomable(e,o){e.zoomer=o;e.classList.add('zoom');
+  // Mouse or pen: dragging sideways picks the window. Under 6 px it is a click.
+  e.addEventListener('pointerdown',v=>{if(gest||e.busy||v.pointerType==='touch'||v.button!==0||!v.isPrimary||!e.plot)return;const dom=o.dom(e),f=share(e,v);if(!dom||f<0||f>1)return;
+    gest={kind:'drag',el:e,id:v.pointerId,x:v.clientX,f,view:o.get(e)||dom,dom,day:o.stamp?.(),moved:false,queue:[]};e.setPointerCapture(v.pointerId)});
+  e.addEventListener('pointermove',v=>{if(gest?.el!==e||gest.kind!=='drag'||v.pointerId!==gest.id||(!gest.moved&&Math.abs(v.clientX-gest.x)<6))return;
+    if(!gest.moved){gest.moved=e.busy=swiped=true;hide()}
+    const{dom}=gest;if(dom[1]-dom[0]<=o.least)return; // nothing narrower to show
+    let band=e.querySelector('.zb');
+    if(!band){band=document.createElementNS('http://www.w3.org/2000/svg','rect');for(const[k,x]of Object.entries({class:'zb',y:e.plot.y||0,height:e.plot.h,fill:'var(--ink)','fill-opacity':.14,stroke:'var(--ink)','stroke-opacity':.55}))band.setAttribute(k,x);e.append(band)}
+    const[a,b]=[gest.f,share(e,v)].map(f=>Math.max(0,Math.min(1,f))).sort((p,q)=>p-q);
+    band.setAttribute('x',e.plot.l+a*e.plot.w);band.setAttribute('width',(b-a)*e.plot.w);
+    show(o.words(o.span?dragged(o,along(a),along(b),dom)||dom:[along(a),along(b)]),v.clientX,v.clientY)});
+  e.addEventListener('pointerup',v=>{if(gest?.el!==e||gest.kind!=='drag'||v.pointerId!==gest.id)return;
+    if(gest.moved&&Math.abs(v.clientX-gest.x)>=6){e.busy=false;const[a,b]=[along(gest.f),along(share(e,v))].sort((p,q)=>p-q);settle(dragged(o,a,b,gest.dom))}
+    else if(gest.moved)dropDrag();
+    else{const g=gest;gest=null;if(g.held){hide();o.draw(e);o.done(e)}release(g)}});
+  for(const type of['pointercancel','lostpointercapture'])e.addEventListener(type,v=>{if(gest?.el===e&&v.pointerId===gest.id)dropDrag()});
+  // Two fingers: what is under them stays under them. The chart's children take no pointer events (style.css), so the
+  // fingers' target is the chart itself and lasts through the redraws.
+  const fingers=v=>[...v.touches].filter(t=>e.contains(t.target));
+  e.addEventListener('touchstart',v=>{const t=fingers(v);if(t.length<2)return;v.preventDefault();if(gest&&(gest.kind==='pinch'||gest.el!==e))return;
+    dropDrag();const dom=e.isConnected&&e.plot&&o.dom(e);if(!dom)return;
+    gest={kind:'pinch',el:e,ids:[t[0].identifier,t[1].identifier],f:[share(e,t[0]),share(e,t[1])],view:o.get(e)||dom,dom,day:o.stamp?.(),queue:[]};e.busy=swiped=true;hide()},{passive:false});
+  e.addEventListener('touchmove',v=>{if(fingers(v).length<2)return;v.preventDefault();if(gest?.kind!=='pinch'||gest.el!==e)return;
+    const now_=gest.ids.map(i=>[...v.touches].find(t=>t.identifier===i));if(now_.some(t=>!t)||gest.day!==o.stamp?.())return;
+    const view=pinchZoom(gest.view,...gest.f,...now_.map(t=>share(e,t)),gest.dom,o.least);o.set(o.fit?o.fit(view,gest.dom):view);
+    frameAsked||=requestAnimationFrame(()=>{frameAsked=0;if(gest?.kind==='pinch')gest.el.zoomer.draw(gest.el)})},{passive:false});
+  for(const type of['touchend','touchcancel'])e.addEventListener(type,v=>{const left=fingers(v);
+    if(gest?.kind==='pinch'&&gest.el===e&&!gest.ids.every(i=>left.some(t=>t.identifier===i)))settle();
+    if(!left.length)e.busy=false})}
+// A drag or pinch is never also a click, which on some charts opens a day.
+let downX=0;
+document.addEventListener('pointerdown',v=>{swiped=false;downX=v.clientX},true);
+document.addEventListener('click',v=>{if(v.target.closest?.('svg.zoom')&&(swiped||(v.detail&&Math.abs(v.clientX-downX)>=6))){swiped=false;v.stopPropagation()}},true);
 document.addEventListener('keydown',v=>{if(v.key==='Escape'&&gest?.kind==='drag'&&gest.moved){v.preventDefault();v.stopPropagation();dropDrag()}},true);
-// Two fingers: the times under them stay under them. The chart's children take no pointer events (style.css), so the
-// fingers' target is the chart itself and lasts through the redraws.
-const fingers=v=>[...v.touches].filter(t=>chart.contains(t.target));
-chart.addEventListener('touchstart',v=>{const t=fingers(v);if(t.length<2)return;v.preventDefault();if(gest?.kind==='pinch'||!chart.plot)return;
-  dropDrag();gest={kind:'pinch',ids:[t[0].identifier,t[1].identifier],f:[share(t[0]),share(t[1])],view:zoom||[0,24],day:zoomDay};chart.busy=true;hide()},{passive:false});
-chart.addEventListener('touchmove',v=>{if(fingers(v).length<2)return;v.preventDefault();if(gest?.kind!=='pinch')return;
-  const now_=gest.ids.map(i=>[...v.touches].find(t=>t.identifier===i));if(now_.some(t=>!t)||gest.day!==zoomDay)return;
-  zoom=pinchZoom(gest.view,...gest.f,...now_.map(share));
-  frameAsked||=requestAnimationFrame(()=>{frameAsked=0;if(gest?.kind==='pinch')redrawChart()})},{passive:false});
-for(const type of['touchend','touchcancel'])chart.addEventListener(type,v=>{const left=fingers(v);
-  if(gest?.kind==='pinch'&&!gest.ids.every(i=>left.some(t=>t.identifier===i)))settle();
-  if(!left.length)chart.busy=false});
+
+/* Now's chart */
+const hourWords=([a,b])=>`${clock(a)} to ${clock(b)}`;
+const zoomBar=()=>barState(chart);
+const redrawChart=()=>{if(N&&tab==='now')onDay(nowDay(),d=>nowChart(d))};
+chart.zrow=$('zbar');
+zoomable(chart,{get:()=>zoom,set:v=>{zoom=v},dom:()=>[0,24],least:1,words:hourWords,stamp:()=>zoomDay,draw:redrawChart,done:zoomBar});
+$('zr').onclick=()=>{rezoom(chart,null);chart.focus({preventScroll:true})};
+
+/* History's charts */
+// Charts with the same axis zoom together. Their rows do not announce; this one line says what the chart used shows.
+const DRAW={heat,eld:byDate,typ:typChart,airt:airChart,kwh:power,use:useChart,hps0:()=>hpDraw(0),hps1:()=>hpDraw(1)};
+// The margins the drawing functions start from, when one is drawn without render().
+const draws=f=>{M.l=leftM();M.r=10;M.b=26;f()};
+const announce=e=>{const v=e.zoomer.get(e);putText('zsay',v?`Showing ${e.zoomer.words(v)}`:'')};
+const HOURS={get:()=>Z.hours,set:v=>{Z.hours=v},dom:()=>[0,24],least:1,words:hourWords,all:'Show all 24 hours',say:announce,
+  draw:e=>draws(DRAW[e.id]),done:e=>{for(const id of['heat','typ','airt','kwh','use'])if(id!==e.id)draws(DRAW[id]);rows()}};
+// By day can hold hundreds of charts: only those near the screen are drawn again now, the rest as they scroll in.
+const BYDAY={...HOURS,draw:e=>draws(()=>drawDay(e,by.get(e))),done:e=>{for(const v of $('days').querySelectorAll('svg'))if(v!==e&&v.childElementCount)io?.observe(v);rows()}};
+// Dates are day numbers, the end left out.
+const DATES={get:()=>{const d=DATES.dom();return d&&snapDates(Z.dates,d)},set:v=>{Z.dates=v},dom:()=>Q?.list.length?[Q.list[0].k/DAY,Q.list.at(-1).k/DAY+1]:null,least:3,fit:snapDates,
+  span:(a,b)=>[Math.floor(a+1e-6),Math.ceil(b-1e-6)],words:([a,b])=>`${nice(a*DAY).slice(4)} to ${nice((b-1)*DAY).slice(4)}`,all:'Show all dates',say:announce,draw:e=>draws(DRAW[e.id]),done:rows};
+// The stored window is put inside the present axis only to draw it, so a change of unit keeps it.
+const AIRS={get:e=>{const d=AIRS.dom(e);return Z.air&&d?zoomTo(...Z.air,d,2):null},set:v=>{Z.air=v},dom:e=>{if(!HP)return null;const a=airAxis(e.clientWidth);return[fromTemp(a.lo),fromTemp(a.hi)]},least:2,
+  words:([a,b])=>`${degrees(a)} to ${degrees(b)}`,all:'Show all temperatures',say:announce,draw:e=>draws(DRAW[e.id]),done:e=>{draws(DRAW[e.id==='hps0'?'hps1':'hps0']);rows()}};
+// Puts a row above a chart, or before another element there, and makes the chart zoom.
+function zrow(e,o,before=e){const d=document.createElement('div');d.className='zbar';d.innerHTML=`<span class="zhint">${$('zhint').innerHTML}</span><span class="zs"></span><button class="btn zr" hidden>${o.all}</button>`;
+  d.lastChild.onclick=()=>{rezoom(e,null);e.focus({preventScroll:true})};before.before(d);e.zrow=d;zoomable(e,o)}
+for(const[id,o]of[['heat',HOURS],['eld',DATES],['typ',HOURS],['kwh',HOURS],['use',HOURS],['hps0',AIRS],['hps1',AIRS]])zrow($(id),o);
+$('airt').zrow=$('use').zrow;zoomable($('airt'),HOURS);
+
 // A date in Now's table: that day in History > By day. The new address entry lets Back return to Now.
 $('tub').onclick=async e=>{const k=e.target.closest('button')?.dataset.k;if(!k)return;const x=iso(+k);
+  Z.hours=null;unzoomDates();
   S.view='day';S.from=S.to=x;S.n=x===dayList().at(-1)?1:null;delete place_.history;
   wantH=true;await go(); // read the date before showing History
   addEventListener('hashchange',()=>$('d-'+x)?.scrollIntoView({block:'start'}),{once:true});
@@ -606,10 +721,42 @@ let heater=null,heaterAt=0,heaterBusy=false;
 function showHeater(){const h=heater||{},model=h.model?h.model+(h.tank_gallons?`, ${h.tank_gallons}-gallon`:''):'',serial=h.serial||'';
   $('hfacts').hidden=!model&&!serial;$('hmodel').textContent=model||'Not reported yet';$('hserial').textContent=serial||'Not reported yet';
   $('hnote').textContent=[serial&&'Reported by the heater’s control board. It may differ from the serial number on the heater’s label.',(!model||!serial)&&`${model||serial?'The':'Not reported yet. The'} collector asks when it connects, then once a day.`].filter(Boolean).join(' ')}
-// Asked for while there is nothing, then once an hour. A failure only leaves what is shown.
-async function readHeater(){if(heaterBusy||(heater&&Date.now()-heaterAt<36e5))return;heaterBusy=true;
-  try{const q=await fetch('heater.json',{cache:'no-cache'});if(q.ok||q.status===404){heater=q.ok?await q.json():null;heaterAt=Date.now();showHeater();if(tab==='advice')adPrompt()}}
+// Asked for while there is nothing, then once an hour. Now and History, which want only the tank size, take "nothing"
+// as an answer for the hour too. A failure only leaves what is shown.
+async function readHeater(){const size=tab==='now'||tab==='history';if(heaterBusy||((heater||size)&&Date.now()-heaterAt<36e5))return;heaterBusy=true;
+  try{const q=await fetch('heater.json',{cache:'no-cache'});if(q.ok||q.status===404){heater=q.ok?await q.json():null;heaterAt=Date.now();showHeater();if(tab==='advice')adPrompt();
+    const t=heater?.tank_gallons??null;if(t!==HEATER_TANK){HEATER_TANK=t;redrawUses();showEstimates()}}}
   catch(e){console.warn('heater.json: '+e.message)}finally{heaterBusy=false}}
+
+/* ---------- hot water estimates ---------- */
+const putText=(id,t)=>{if($(id).textContent!==t)$(id).textContent=t};
+let calOptions='',calRows='';
+// The fields, notes and calibration in Settings. A field being typed in is left alone, as is an open list of uses.
+function showEstimates(){
+  const size=tankSize(),rep=reportedTank();if(document.activeElement!==$('tsize'))$('tsize').value=size??'';
+  putText('tsizen',S.tank!=null?`Entered by you.${rep!=null?` The heater reports ${rep}. Clear the field to use that.`:''}`:rep!=null?'Reported by the heater.':'The heater has not reported a size. Enter it to see gallons.');
+  if(N&&N.low===undefined){N.low=Infinity;for(const v of N.data.l)if(v<N.low)N.low=v} // once for each set of readings
+  putText('coldn',N&&N.low<=80?`The bottom of the tank has been as low as ${degrees(N.low)} lately, so yours is probably no warmer than that.`:'');
+  const uses=N?calUses(N.data):[],sel=$('caluse'),options=uses.map(o=>`<option value="${o.t0}">${nice(o.t0)}, ${clock(o.t0%DAY/36e5)}, about ${Math.round(rawGallons(o))} gal</option>`).join('');
+  if(options!==calOptions&&document.activeElement!==sel){const was=sel.value;calOptions=sel.innerHTML=options;if(uses.some(o=>String(o.t0)===was))sel.value=was}
+  $('calform').hidden=!uses.length;$('calno').hidden=!!uses.length;
+  putText('calno',size==null?'Enter your tank size to calibrate.':'There is no hot water use to pick yet. A use is offered 5 minutes after it ends, if the log has no gap around it.');
+  const rows=S.cals.map(c=>{const g=gallonsAt(c.F,c.hot),at=`${nice(c.t)}, ${clock(c.t%DAY/36e5)}`;return`<li><span>${at}: ${+c.gal.toFixed(1)} gal measured, ${g==null?'no estimate':`about ${Math.round(g)} gal estimated`}</span><button class="btn" aria-label="Remove the measurement from ${at}">Remove</button></li>`}).join('');
+  if(rows!==calRows)calRows=$('callist').innerHTML=rows;
+  putText('calst',calText())}
+// The tables of uses in view. History draws all of itself when it is next shown.
+function redrawUses(){if(tab==='now'&&N)todayTable();else if(tab==='history'&&D)useTable()}
+// Gallons and flow depend on these settings but the uses do not, so nothing is worked out again.
+function estimates(){save();syncControls();redrawUses()}
+$('cold').onchange=()=>{typed('cold');estimates()};
+// An emptied field goes back to the size the heater reports; one outside the limits keeps the old size.
+$('tsize').onchange=e=>{const f=e.target,v=+f.value;if(f.value===''&&!f.validity.badInput)S.tank=null;else if(f.value!==''&&v>=20&&v<=200)S.tank=v;estimates();f.value=tankSize()??''};
+$('caladd').onclick=()=>{const o=N&&calUses(N.data).find(o=>String(o.t0)===$('caluse').value),v=$('calgal').value,
+  error=o?addCal(o,v===''?NaN:+v):'That use is no longer in the list. Pick another.';
+  $('calerr').textContent=error;if(!error){$('calgal').value='';estimates()}};
+$('callist').onclick=e=>{const b=e.target.closest('button');if(!b)return;const i=[...$('callist').querySelectorAll('button')].indexOf(b);
+  S.cals.splice(i,1);$('calerr').textContent='';estimates();
+  const left=$('callist').querySelectorAll('button');(left[Math.min(i,left.length-1)]||($('calform').hidden?$('h-cal'):$('caluse'))).focus()};
 
 /* ---------- advice ---------- */
 // Worked out from the finished dates, and again only when those, the schedule or a setting it uses change.
@@ -687,7 +834,7 @@ function draw(){
   if(tab==='advice'){readHeater();return drawAdvice()}
   if(tab==='settings'){showHeater();readHeater();return drawPreview()}
   if(LIST)nowState();drawTank();drawToday()}
-function showTab(name){if(name===tab)return;if(tab)place_[tab]=scrollY;hide();tab=name;document.body.dataset.tab=name;
+function showTab(name){if(name===tab)return;endGesture();if(tab)place_[tab]=scrollY;hide();tab=name;document.body.dataset.tab=name;
   for(const n of TABS){const b=$('t-'+n),on=n===name;b.setAttribute('aria-selected',on);b.tabIndex=on?0:-1;$('p-'+n).hidden=!on}
   tops();const was=auto;auto=drawnW===document.body.clientWidth;try{draw()}finally{auto=was}
   scrollTo({top:place_[name]||0,behavior:'instant'})}

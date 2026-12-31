@@ -45,14 +45,15 @@
         <dl id="tk" class="facts"></dl>
       </section>
     </div>
-    <div class="one" id="tbox" hidden><div id="zbar"><span id="zhint"><span class="zfine">Drag across the chart to zoom in.</span><span class="zcoarse">Pinch with two fingers to zoom in.</span><span class="zboth">Drag across the chart, or pinch with two fingers, to zoom in.</span></span><span id="zs" role="status"></span><button class="btn" id="zr" hidden>Show all 24 hours</button></div><p></p><svg id="tchart" tabindex="0" role="img" aria-label="Tank temperatures today"></svg><div class="key" id="tkey"></div></div>
+    <div class="one" id="tbox" hidden><div class="zbar" id="zbar"><span class="zhint" id="zhint"><span class="zfine">Drag across the chart to zoom in.</span><span class="zcoarse">Pinch with two fingers to zoom in.</span><span class="zboth">Drag across the chart, or pinch with two fingers, to zoom in.</span></span><span class="zs" id="zs" role="status"></span><button class="btn zr" id="zr" hidden>Show all 24 hours</button></div><p></p><svg class="zoom" id="tchart" tabindex="0" role="img" aria-label="Tank temperatures today"></svg><div class="key" id="tkey"></div></div>
   </div>
 </header>
 
 <section id="tusec" class="w" aria-labelledby="h-tu" hidden>
   <h2 id="h-tu">Hot water uses today</h2>
   <p class="sub" id="tuo"></p>
-  <div class="scroll" id="tuw" tabindex="0" role="region" aria-labelledby="h-tu"><table><thead><tr><th>Date</th><th>Started</th><th>Stopped</th><th>Minutes</th><th>Size</th><th>Tank drop <span class="u">°F</span></th><th class="wrap">Domestic hot water (DHW) % drop</th><th class="wrap">Recovery time (approx.)</th><th>Certainty</th></tr></thead><tbody id="tub"></tbody></table></div>
+  <div class="scroll" id="tuw" tabindex="0" role="region" aria-labelledby="h-tu"><table><thead><tr><th>Date</th><th>Started</th><th>Stopped</th><th>Minutes</th><th>Size</th><th>Tank drop <span class="u">°F</span></th><th class="wrap">Domestic hot water (DHW) % drop</th><th class="wrap">Hot water used (approx. gal)</th><th class="wrap">Average flow (approx. gal/min)</th><th class="wrap">Recovery time (approx.)</th><th>Certainty</th></tr></thead><tbody id="tub"></tbody></table></div>
+  <p class="sub" id="tug" hidden></p>
   <p class="sub" id="tur" hidden></p>
 </section>
 </div>
@@ -86,6 +87,7 @@
   <p class="sub" id="cov"></p>
   <p class="working" id="work" hidden><span id="workt" role="status"></span><progress id="workp" max="1" value="0" aria-label="Working through long date range"></progress></p>
 
+  <p class="vh" id="zsay" role="status"></p>
   <div id="body">
     <dl id="kpi" class="facts"></dl>
 
@@ -94,7 +96,7 @@
         <h2 id="h-heat">Top-of-tank temperature</h2>
         <p class="sub">Each row is a date. Select a row to open that day.</p>
         <p class="key"><span><span id="r0"></span><i class="ramp"></i><span id="r1"></span></span><span><i class="box empty"></i>Not logged</span></p>
-        <svg id="heat" role="img" aria-label="Heatmap of top-of-tank temperature by date and time"></svg>
+        <svg id="heat" tabindex="0" role="img" aria-label="Heatmap of top-of-tank temperature by date and time"></svg>
       </section>
 
       <section aria-labelledby="h-eld">
@@ -124,13 +126,16 @@
         <details class="how"><summary>How this is worked out</summary>
           <p>Each minute of the typical day is the median of that minute across the selected dates. The band on top shows the most common mode at that time. Domestic hot water (DHW) % follows only the top of the tank: 0% is <span data-temp="95">95°F</span> or colder, 100% is your set temperature. The dashed line on the ambient air temperature panel is <span data-temp="41">41°F</span>, the coldest ambient air Navien allows for the heat pump.</p>
           <p id="un"></p>
+          <p>Gallons are estimated as tank size × drop in average tank temperature ÷ (hot water temperature − cold water temperature), then adjusted by any calibration in Settings. The hot water temperature is the average at the top of the tank before and after the use. Average flow is the gallons divided by the minutes the heater’s Hot Water Use signal was on. It is left out when that was under 2 minutes, or when a recirculation pump run started with the use.</p>
+          <p>The limits: there are only two temperature sensors, the cold water temperature is one you set and not one that is measured, and a recirculation pump cools the tank too, which can count as hot water used. No live flow or daily total is shown.</p>
         </details>
       </section>
 
       <section aria-labelledby="h-uses">
         <h2 id="h-uses">Hot water uses</h2>
         <p class="sub" id="uo"></p>
-        <div class="scroll" tabindex="0" role="region" aria-labelledby="h-uses"><table><thead><tr><th>Date</th><th>Started</th><th>Stopped</th><th>Minutes</th><th>Size</th><th>Tank drop <span class="u">°F</span></th><th class="wrap">Domestic hot water (DHW) % drop</th><th>Certainty</th></tr></thead><tbody id="ub"></tbody></table></div>
+        <div class="scroll" tabindex="0" role="region" aria-labelledby="h-uses"><table><thead><tr><th>Date</th><th>Started</th><th>Stopped</th><th>Minutes</th><th>Size</th><th>Tank drop <span class="u">°F</span></th><th class="wrap">Domestic hot water (DHW) % drop</th><th class="wrap">Hot water used (approx. gal)</th><th class="wrap">Average flow (approx. gal/min)</th><th>Certainty</th></tr></thead><tbody id="ub"></tbody></table></div>
+        <p class="sub" id="ug" hidden></p>
       </section>
 
       <section aria-labelledby="h-hp">
@@ -259,6 +264,7 @@
 </section>
 </div>
 <div class="tune">
+<div>
 <section aria-labelledby="h-det">
   <h3 id="h-det">Hot water use detection</h3>
   <p class="sub" id="ur" role="status"></p>
@@ -275,6 +281,33 @@
   </div>
   <p><button id="urs" class="btn">Reset detection</button></p>
 </section>
+<section aria-labelledby="h-gal">
+  <h3 id="h-gal">Hot water estimates</h3>
+  <p class="sub">Used for the gallons and flow in the tables of hot water uses. Both are estimates.</p>
+  <label><span>Cold water temperature (<span class="u">°F</span>)</span><input type="number" id="cold" min="33" max="80" step="1" aria-describedby="coldh coldn"></label>
+  <p class="sub" id="coldh">The water coming into the heater. Measure a cold tap after running it for a minute. It changes with the seasons.</p>
+  <p class="sub" id="coldn"></p>
+  <label>Tank size (gallons)<input type="number" id="tsize" min="20" max="200" step="1" aria-describedby="tsizen"></label>
+  <p class="sub" id="tsizen"></p>
+  <h4 id="h-cal" tabindex="-1">Calibrate with a known amount</h4>
+  <ol class="cal">
+    <li>Choose a time when nothing else uses hot water, any recirculation pump is off, and the heater is not heating if possible.</li>
+    <li>Run only hot water, at least 15 gallons, without a break. Measure it with a bucket or your water meter.</li>
+    <li>Wait 10 minutes, then pick that use below and enter the gallons.</li>
+  </ol>
+  <p class="sub">If a mixing valve at the heater blends in cold water, you measure the blended water, and the estimates will then be of that.</p>
+  <p class="sub" id="calno" hidden></p>
+  <div id="calform" hidden>
+    <p class="sub">The figures in this list are estimates before calibration.</p>
+    <label>Hot water use<select id="caluse"></select></label>
+    <label>Measured amount (gallons)<input type="number" id="calgal" min="1" max="200" step="0.1"></label>
+    <p><button id="caladd" class="btn">Add measurement</button></p>
+  </div>
+  <p id="calerr" role="alert"></p>
+  <ul id="callist" aria-label="Saved measurements"></ul>
+  <p class="sub" id="calst" role="status"></p>
+</section>
+</div>
 <section class="preview" id="pv" aria-labelledby="h-pv" hidden>
   <h3 id="h-pv">One day</h3>
   <div class="key" id="pkey"></div>

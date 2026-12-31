@@ -1,8 +1,8 @@
-// Zoom and recovery time on the Now tab. Run with:  node --test tests/page/
+// Zoom (Now and History) and recovery time on the Now tab. Run with:  node --test tests/page/
 'use strict';
 const test=require('node:test'),assert=require('node:assert'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const c=vm.createContext({});
-vm.runInContext(fs.readFileSync(path.join(__dirname,'../../src/nwp500_monitor/page/calc.js'),'utf8')+';globalThis.API={S,zoomTo,zoomAt,pinchZoom,panTo,tickStep,ticks,tickLabel,lastShown,recovery,recoveryText}',c);
+vm.runInContext(fs.readFileSync(path.join(__dirname,'../../src/nwp500_monitor/page/calc.js'),'utf8')+';globalThis.API={S,zoomTo,zoomAt,pinchZoom,panTo,snapDates,tickStep,ticks,tickLabel,lastShown,recovery,recoveryText}',c);
 const A=c.API,plain=v=>JSON.parse(JSON.stringify(v));
 const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-6,`${a} is not ${b}`),view=(v,a,b)=>{assert.ok(v,'whole day');near(v[0],a);near(v[1],b)};
 
@@ -24,6 +24,26 @@ test('pinch stops at an hour, at the whole day and at the edges of the day',()=>
 test('panning holds the hour in view and stops at the edges',()=>{
   view(A.panTo([6,9],7),6,9);view(A.panTo([6,9],9.5),6.5+1/60,9.5+1/60);view(A.panTo([6,9],5),5-1/60,8-1/60);
   view(A.panTo([20,23],23.99),21,24);view(A.panTo([1,4],0),0,3);assert.strictEqual(A.panTo(null,3),null)});
+// History's other axes: dates as day numbers with the end left out (3 at the least), and ambient air in °F (2 at the least).
+test('a window of dates is inside its dates, 3 at the least, and all of them is null',()=>{const d=[20000,20075];
+  view(A.zoomTo(20010,20017,d,3),20010,20017);view(A.zoomTo(20010,20010.5,d,3),20008.75,20011.75);view(A.zoomTo(19990,20010,d,3),20000,20020);view(A.zoomTo(20070,20090,d,3),20055,20075);
+  assert.strictEqual(A.zoomTo(19000,21000,d,3),null);assert.strictEqual(A.zoomTo(20000.1,20074.9,d,3),null);view(A.zoomTo(20001,20075,d,3),20001,20075)});
+test('a window of dates snaps to whole dates',()=>{const d=[20000,20075],snap=v=>A.snapDates(v,d);
+  view(snap([20010.4,20017.3]),20010,20017);view(snap([20010.6,20012]),20010,20013);view(snap([20073.9,20074.2]),20072,20075);view(snap([19999,20005]),20000,20006);
+  view(snap([20010,20017]),20010,20017); // a snapped one stays as it is
+  assert.strictEqual(snap([20000.2,20074.8]),null);assert.strictEqual(snap(null),null);
+  assert.strictEqual(A.snapDates([20000,20003],[20000,20003]),null);assert.strictEqual(A.snapDates([20000,20002],[20000,20002]),null)});
+test('dates zoom, pinch and pan at their own smallest width',()=>{const d=[20000,20075];
+  view(A.zoomAt(null,20037.5,.5,d,3),20018.75,20056.25);view(A.zoomAt([20010,20014],20012,.5,d,3),20010.5,20013.5);assert.strictEqual(A.zoomAt([20000,20050],20025,2,d,3),null);
+  view(A.pinchZoom([20010,20030],.4,.6,0,1,d,3),20018,20022);view(A.pinchZoom([20010,20030],.45,.55,0,1,d,3),20018.5,20021.5);
+  view(A.snapDates(A.panTo([20010,20017],20017.5,d,3),d),20011,20018);view(A.snapDates(A.panTo([20010,20017],20009.5,d,3),d),20009,20016)});
+test('a window of ambient air is 2 degrees at the least, on negative or fractional axes',()=>{const d=[-4,68];
+  view(A.zoomTo(10,10.5,d,2),9.25,11.25);view(A.zoomTo(-20,-3,d,2),-4,13);assert.strictEqual(A.zoomTo(-4.1,68,d,2),null);
+  const c=[41,51.8];view(A.zoomTo(44,45,c,2),43.5,45.5);view(A.zoomTo(51,60,c,2),42.8,51.8);assert.strictEqual(A.zoomTo(41.01,51.79,c,2),null);
+  view(A.zoomAt(null,0,.5,d,2),-2,34);view(A.panTo([0,10],-2,d,2),-2.05,7.95);view(A.pinchZoom([0,20],.25,.75,0,1,d,2),5,15)});
+test('a range no wider than the smallest window does not zoom',()=>{
+  for(const[d,least]of[[[20000,20003],3],[[20000,20001],3],[[50,52],2],[[50,51],2]]){const mid=(d[0]+d[1])/2;
+    assert.strictEqual(A.zoomTo(mid,mid+.1,d,least),null);assert.strictEqual(A.zoomAt(null,mid,.5,d,least),null);assert.strictEqual(A.pinchZoom(null,.3,.7,0,1,d,least),null)}});
 test('hour labels never touch at 241 px or 1000 px, and get finer as the window narrows',()=>{
   for(const px of[241,1000]){let last=1e9;
     for(let w=24;w>=1;w-=.25){const step=A.tickStep(w,px),gap=step/60/w*px;assert.ok(step<=last,`${w} h at ${px}px`);last=step;

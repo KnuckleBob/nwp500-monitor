@@ -60,20 +60,21 @@ test('same results as the previous page',{skip:!process.env.WH_OLD_PAGE&&'set WH
     Object.assign(now.S,DEFAULTS,set);Object.assign(was.S,DEFAULTS,set);
     const a=await everything(was,from,to),b=await everything(now,from,to),where=`${name}, ${label}`;
     for(const k of['t','u','l','w','f','m','pc','am','sp','tu','er'])assert.deepStrictEqual(Buffer.from(b.data[k].buffer),Buffer.from(a.data[k].buffer),`${where} ${k}`);
+    for(const x of b.uses)delete x.on; // newer than the previous page
     for(const x of b.stops)x.why=x.why.replace('Ambient air','Air'); // the wording changed, not the reason
     for(const k of['uses','stops','learned','days','totals','typical'])same(plain(a[k]),plain(b[k]),`${where} ${k}`);
     uses+=a.uses.length;stops+=a.stops.length;checked++}
   console.log(`# ${checked} combinations of settings and dates; ${uses} uses and ${stops} stops compared`)});
 
 test('long ranges: a stretch at a time equals all at once',async()=>{
-  const A=current(),kinds={};let most=0,steps=0;
+  const A=current(),kinds={};let most=0,steps=0,signal=0;
   for(const[name,set]of Object.entries(SETTINGS))for(const[label,[from,to]]of Object.entries(ranges())){
     Object.assign(A.S,DEFAULTS,set);const whole=await everything(A,from,to),list=days.filter(x=>x>=from&&x<=to);
     for(const size of name==='as installed'?[1,3,14]:[3]){
       A.S.from=from;A.S.to=to;let held=0;const cache=new Map();
       const run=()=>A.longScan({days:list,from,to,size,cache,load:async x=>{held++;return A.load(x)}});
       const r=await run(),where=`${name}, ${label}, ${size} at a time`;
-      same(plain(whole.uses),plain(r.uses),`${where} uses`);same(plain(whole.stops),plain(r.stops),`${where} stops`);
+      same(plain(whole.uses),plain(r.uses),`${where} uses`);signal+=r.uses.filter(u=>u.on>0).length;same(plain(whole.stops),plain(r.stops),`${where} stops`);
       same(plain(whole.days.map((d,i)=>({...d,...whole.extra.days[i]}))),plain([...r.days.values()]),`${where} days`);
       for(const k of['H','low','hp','el','min','mt','hh','ha','hb','mh','mk','me'])same(plain(whole.totals[k]),plain(r[k]),`${where} ${k}`);
       for(const k of['ph','pe','wh','wa','wb'])same(plain(whole.extra[k]),plain(r[k]),`${where} ${k}`);
@@ -83,6 +84,7 @@ test('long ranges: a stretch at a time equals all at once',async()=>{
     for(const u of whole.uses)kinds[u.kind]=(kinds[u.kind]||0)+1}
   console.log(`# up to ${most} days; uses by kind ${JSON.stringify(kinds)}; ${steps} heat pump steps compared`);
   assert.ok(steps,'the readings have heat pump steps');
+  assert.ok(signal,'the readings have uses with the hot water use signal on, so o.on is compared');
   assert.ok(kinds.timer&&kinds.pump&&kinds.use,'the readings exercise repeats, pump starts and likely uses')});
 
 test('the temperature unit changes no detection or total',async()=>{

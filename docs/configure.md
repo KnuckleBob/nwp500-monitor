@@ -157,3 +157,25 @@ Pick the days that count as your weekend, or days off. The others are weekdays. 
 Use this only if you have a separate, external hot water recirculation pump. It is not the heater's heat pump. The heater cannot see such a pump, so add the times it runs. The charts then shade those hours, and the usual drop in tank temperature when the pump starts is not counted as hot water use. You can set the size of that drop under **Hot water use detection**. A run that ends after midnight belongs to the day it starts, and a run with no days picked is off. With no external pump, add nothing.
 
 No runs are set to begin with. A browser that already has saved settings keeps its runs.
+
+### Hot water estimates
+
+The tables of hot water uses show about how many gallons each use took and its average flow. These are estimates, worked out from the tank's two temperature sensors. They are of the hot water leaving the tank, not the flow at the tap, where cold water is mixed in.
+
+- **Cold water temperature:** the water coming into the heater, 55°F to begin with (33 to 80°F). Measure a cold tap after running it for a minute. It changes with the seasons.
+- **Tank size:** the size the heater reports. Enter another if it is wrong, or if none is reported (20 to 200 gallons). Clear the field to go back to the reported size. Without a size, no gallons are shown.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/estimates-dark.png">
+  <img src="images/estimates-light.png" width="440" alt="Hot water estimates in the Settings tab: cold water temperature, tank size, and calibration with a known amount">
+</picture>
+
+To calibrate with a known amount:
+
+1. Choose a time when nothing else uses hot water, any recirculation pump is off, and the heater is not heating if possible.
+2. Run only hot water, at least 15 gallons, without a break. Measure it with a bucket or your water meter.
+3. Wait 10 minutes, then pick that use under **Calibrate with a known amount**, enter the gallons and select **Add measurement**.
+
+If a mixing valve at the heater blends in cold water, you measure the blended water, and the estimates will then be of that.
+
+The estimates are then raised or lowered to match, by no more than double or half. A measurement more than twice or less than half its estimate is refused. Up to 10 are kept, and you can remove any of them. The uses offered are from the newest 14 logged days.
